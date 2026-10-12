@@ -2245,6 +2245,22 @@ pRunner IOF30Interface::readPersonEntry(gdioutput &gdi, xmlobject &xo, pTeam tea
   di.setInt("Paid", oe.interpretCurrency(paid, currency));
   di.setInt("Taxable", oe.interpretCurrency(fee, currency));
 
+  // Rental card, as written by writeRentalCardService: a quantity of two
+  // is the primary and the secondary card.
+  // Only set, never cleared: entries are imported again during an event,
+  // and a missing request must not undo a rental card registered in MeOS.
+  xmlList xServices;
+  xo.getObjects("ServiceRequest", xServices);
+  for (size_t j = 0; j < xServices.size(); j++) {
+    xmlobject xService = xServices[j].getObject("Service");
+    string serviceType;
+    if (xService && xService.getObjectString("type", serviceType) == "RentalCard") {
+      r->setRentalCard(Card::Primary, true);
+      if (xServices[j].getObjectInt("RequestedQuantity") >= 2)
+        r->setRentalCard(Card::Secondary, true);
+    }
+  }
+
   // StartTimeAllocationRequest
   xmlobject sar = xo.getObject("StartTimeAllocationRequest");
   if (sar) {
