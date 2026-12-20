@@ -1012,19 +1012,77 @@ bool filterMatchString(const wstring &c, const wchar_t *filt_lc, int &score) {
   score = 0;
   if (filt_lc[0] == 0)
     return true;
-  wchar_t key[2048];
-  wcscpy_s(key, c.c_str());
-  int cl = c.length();
+  wchar_t key[1024];
+  wchar_t filt[1024];
+
+  int cl = min<int>(1023, c.length());
+  for (int i = 0; i < cl; i++)
+    key[i] = c[i];
+
+  key[cl] = 0;
+
   CharLowerBuff(key, cl);
   for (int j = 0; j < cl; j++)
     key[j] = toLowerStripped(key[j]);
 
-  bool match = wcsstr(key, filt_lc) != 0;
-  if (match) {
+  bool single = false;
+  int startP = 0;
+  wchar_t *searchpos = key;
+
+  while (searchpos < key + cl) {
+    int endP = startP; 
+    while (filt_lc[endP] && filt_lc[endP] != '*' && filt_lc[endP] != '?') 
+      endP++;
+    int matchLen = endP - startP;
+    if (matchLen == 0) {
+      if (filt_lc[endP]) {
+        // Happens for duplicate wildecards. Advance seachpos and filter
+        single = filt_lc[endP] == '?';
+        startP++;
+        searchpos++;
+        continue;
+      }
+      return true;
+    }
+    const wchar_t *ptr = filt_lc + startP;
+
+    if (filt_lc[endP]) {
+      for (int i = startP; i < endP; i++)
+        filt[i - startP] = filt_lc[i];
+      filt[endP - startP] = 0;
+      ptr = filt;
+    }
+
+    wchar_t *res = wcsstr(searchpos, ptr);
+    if (single && res != searchpos + 1)
+      res = nullptr;
+
+    bool match = res != 0;
+    if (!match)
+      return false;
+
+    // Compute match score
+
     while (filt_lc[score] && key[score] && filt_lc[score] == key[score])
       score++;
+
+    // Filter key ended -> return 
+    if (!filt_lc[endP])
+      return match;
+
+    startP = endP + 1;
+    if (filt_lc[endP] == '*') {
+      single = false;
+    }
+    else {
+      assert(filt_lc[endP] == '?');
+      single = true;
+    }
+
+    searchpos = res + matchLen;
   }
-  return match;
+
+  return false;
 }
 
 
@@ -1930,8 +1988,8 @@ void convertDynamicBase(long long val, int base, wchar_t out[16]) {
   reverse(out, out+len);
 }
 
-bool expandDirectory(const wchar_t *file, const wchar_t *filetype, vector<wstring> &res)
-{
+vector<FileInfo> expandDirectory(const wstring &file, const wchar_t *filetype) {
+  vector<FileInfo> res;
   WIN32_FIND_DATA fd;
 
   wchar_t dir[MAX_PATH];
@@ -1939,37 +1997,45 @@ bool expandDirectory(const wchar_t *file, const wchar_t *filetype, vector<wstrin
 
   if (file[0] == '.') {
     GetCurrentDirectory(MAX_PATH, dir);
-    wcscat_s(dir, file+1);
+    wcscat_s(dir, file.c_str() + 1);
   }
   else
-    wcscpy_s(dir, MAX_PATH, file);
+    wcscpy_s(dir, MAX_PATH, file.c_str());
 
-  if (dir[wcslen(dir)-1]!='\\')
+  if (dir[wcslen(dir) - 1] != '\\')
     wcscat_s(dir, MAX_PATH, L"\\");
 
   wcscpy_s(fullPath, MAX_PATH, dir);
   wcscat_s(dir, MAX_PATH, filetype);
 
-  HANDLE h=FindFirstFile(dir, &fd);
+  HANDLE h = FindFirstFile(dir, &fd);
 
   if (h == INVALID_HANDLE_VALUE)
-    return false;
+    return res;
 
   bool more = true;
 
   while (more) {
     if (fd.cFileName[0] != '.') {
       //Avoid .. and .
-      wchar_t fullPathFile[MAX_PATH];
-      wcscpy_s(fullPathFile, MAX_PATH, fullPath);
-      wcscat_s(fullPathFile, MAX_PATH, fd.cFileName);
-      res.push_back(fullPathFile);
+      res.emplace_back();
+      auto &out = res.back();
+
+      out.filename = fd.cFileName;
+      out.path = fullPath + out.filename;
+      out.size = fd.nFileSizeLow;
+
+      SYSTEMTIME st;
+      FILETIME localTime;
+      FileTimeToLocalFileTime(&fd.ftLastWriteTime, &localTime);
+      FileTimeToSystemTime(&localTime, &st);
+      out.modified = convertSystemTimeN(st);
     }
-    more=FindNextFile(h, &fd)!=0;
+    more = FindNextFile(h, &fd) != 0;
   }
 
   FindClose(h);
-  return true;
+  return res;
 }
 
 wstring encodeSex(PersonSex sex) {

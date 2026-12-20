@@ -87,6 +87,9 @@ protected:
 
 
   void assertTrue(const char *message, bool condition) const;
+  void assertFalse(const char *message, bool condition) const {
+    assertTrue(message, !condition);
+  }
 
   int getResultModuleIndex(const char *tag) const;
   int getListIndex(const char *name) const;

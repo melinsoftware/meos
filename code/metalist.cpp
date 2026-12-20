@@ -2286,6 +2286,7 @@ void MetaList::initSymbols() {
     typeToSymbol[lRunnerNationality] = L"RunnerNationality";
     typeToSymbol[lRunnerPhone] = L"RunnerPhone";
     typeToSymbol[lRunnerFee] = L"RunnerFee";
+    typeToSymbol[lRunnerTotalFee] = L"RunnerTotalFee";
     typeToSymbol[lRunnerExpectedFee] = L"RunnerExpectedFee";
     typeToSymbol[lRunnerPaid] = L"RunnerPaid";
     typeToSymbol[lRunnerPayMethod] = L"RunnerPayMethod";
@@ -3329,32 +3330,36 @@ extern gdioutput *gdi_main;
 
 void MetaListContainer::enumerateLists(vector< pair<wstring, pair<string, wstring> > > &out) const {
   out.clear();
-  wchar_t bf[260];
-  getUserFile(bf, L"");
-  vector<wstring> res;
-  expandDirectory(bf, L"*.meoslist", res);
-  for (size_t k = 0; k < res.size(); k++) {
-    xmlparser xml;
-    try {
-      xml.read(res[k], 6);
-      xmlobject xDef = xml.getObject("MeOSListDefinition");
-      wstring name;
-      xDef.getObjectString("ListName", name);
-      wstring origin;
-      xDef.getObjectString("ListOrigin", origin);
-      string uid;
-      xDef.getObjectString("UID", uid);
+  auto bfNew = getUserFile(L"", Location::New);
+  auto bfOld = getUserFile(L"", Location::New);
+  set<wstring> ddup;
+  for (wstring bf : {bfNew, bfOld}) {
+    auto res = expandDirectory(bf, L"*.meoslist");
+    for (size_t k = 0; k < res.size(); k++) {
+      if (!ddup.insert(res[k].filename).second)
+        continue;
+      xmlparser xml;
+      try {
+        xml.read(res[k].path, 6);
+        xmlobject xDef = xml.getObject("MeOSListDefinition");
+        wstring name;
+        xDef.getObjectString("ListName", name);
+        wstring origin;
+        xDef.getObjectString("ListOrigin", origin);
+        string uid;
+        xDef.getObjectString("UID", uid);
 
-      if (!origin.empty())
-        name += makeDash(L" - ") + origin;
-      out.push_back(make_pair(name, make_pair(uid, res[k])));
-    }
-    catch (std::exception &) { // Ignore log?!
-      out.push_back(make_pair(L"Error? " + res[k], make_pair("?", res[k])));
+        if (!origin.empty())
+          name += makeDash(L" - ") + origin;
+        out.push_back(make_pair(name, make_pair(uid, res[k].path)));
+      }
+      catch (std::exception &) { // Ignore log?!
+        out.push_back(make_pair(L"Error? " + res[k].path, make_pair("?", res[k].path)));
+      }
+
     }
   }
   sort(out.begin(), out.end());
-
 }
 
 int MetaList::getResultModuleIndex(oEvent *oe, oListInfo &li, const MetaListPost &lp) const {

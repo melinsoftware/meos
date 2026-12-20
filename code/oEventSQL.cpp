@@ -339,13 +339,16 @@ bool oEvent::connectToMySQL(const string &server, const string &user, const stri
   sqlConnection = make_shared<MeosSQL>();
 
   //Delete non-server competitions.
-  list<CompetitionInfo> saved;
+  /*list<CompetitionInfo> saved;
   list<CompetitionInfo>::iterator it;
   for (it=cinfo.begin(); it!=cinfo.end(); ++it) {
     if (it->Server.empty())
       saved.push_back(*it);
   }
   cinfo = saved;
+  */
+  // Delete old server competitions
+  erase_if(cinfo, [](const CompetitionInfo &ci) {return !ci.server.empty(); });
 
   if (!sqlConnection->listCompetitions(this, false)) {
     string err;
@@ -354,11 +357,11 @@ bool oEvent::connectToMySQL(const string &server, const string &user, const stri
     return false;
   }
 
-  for (it=cinfo.begin(); it!=cinfo.end(); ++it) {
-    if (it->Name.size() > 1 && it->Name[0] == '%')
-      it->Name = lang.tl(it->Name.substr(1));
+  // Translate localized names
+  for (auto & ci : cinfo) {
+    if (ci.name.size() > 1 && ci.name[0] == '%')
+      ci.name = lang.tl(ci.name.substr(1));
   }
-
   return true;
 }
 
@@ -371,7 +374,7 @@ bool oEvent::uploadSynchronize()
   currentNameId = newId;
 
   for (list<CompetitionInfo>::iterator it = cinfo.begin(); it != cinfo.end(); ++it) {
-    if (it->FullPath == currentNameId && it->Server.length()>0) {
+    if (it->fullPath == currentNameId && it->server.length()>0) {
       gdioutput::AskAnswer ans = gdibase.askCancel(L"ask:overwrite_server");
 
       if (ans == gdioutput::AskAnswer::AnswerCancel)
@@ -463,19 +466,13 @@ bool oEvent::readSynchronize(const CompetitionInfo &ci) {
 
   isConnectedToServer = false;
 
-  MySQLServer=ci.Server;
-  MySQLPassword=ci.ServerPassword;
-  MySQLPort=ci.ServerPort;
-  MySQLUser=ci.ServerUser;
+  MySQLServer=ci.server;
+  MySQLPassword=ci.serverPassword;
+  MySQLPort=ci.serverPort;
+  MySQLUser=ci.serverUser;
 
-  //Delete non-server competitions.
-  list<CompetitionInfo> saved;
-  list<CompetitionInfo>::iterator it;
-  for (it=cinfo.begin(); it!=cinfo.end(); ++it) {
-    if (it->Server.empty())
-      saved.push_back(*it);
-  }
-  cinfo=saved;
+  //Delete old server competitions. 
+  erase_if(cinfo, [](const CompetitionInfo &ci) {return !ci.server.empty(); });
 
   if (!sqlConnection->listCompetitions(this, false)) {
     string err;
@@ -484,18 +481,16 @@ bool oEvent::readSynchronize(const CompetitionInfo &ci) {
     return false;
   }
 
-  for (it=cinfo.begin(); it!=cinfo.end(); ++it) {
-    if (it->Name.size() > 1 && it->Name[0] == '%')
-      it->Name = lang.tl(it->Name.substr(1));
+  // Translate localized names
+  for (auto &ci : cinfo) {
+    if (ci.name.size() > 1 && ci.name[0] == '%')
+      ci.name = lang.tl(ci.name.substr(1));
   }
 
   newCompetition(L"");
   Id=ci.Id;
-  currentNameId = ci.FullPath;
-
-  wchar_t file[260];
-  swprintf_s(file, L"%s.dbmeos", currentNameId.c_str());
-  getUserFile(CurrentFile, file);
+  currentNameId = ci.fullPath;
+  currentFile = getUserFile(currentNameId + L".dbmeos", Location::New);
 
   auto status = sqlConnection->openDB(this, false);
 
@@ -869,7 +864,7 @@ void oEvent::closeDBConnection()
     save();
     Name += L" (" + lang.tl(L"Lokal kopia från: X#" + gdibase.widen(serverName)) + L")";
     wstring cn = currentNameId + L"." + gdibase.widen(serverName) + L".meos";
-    getUserFile(CurrentFile, cn.c_str());
+    currentFile = getUserFile(cn, Location::New);
     serverName.clear();
     save();
     gdibase.setWindowTitle(Name);

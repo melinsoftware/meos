@@ -64,6 +64,7 @@ IOF30Interface::IOF30Interface(oEvent *oe, bool forceSplitFee, bool useEventorQu
   splitLateFee = forceSplitFee || oe->getPropertyInt("SplitLateFees", false) == 1;
   preferShortName = oe->getPropertyBool("PreferShortClubName", true);
   baseCardFee = oe->getBaseCardFee();
+  extraFeeNames = oe->getExtraFeeNames();
 }
 
 void IOF30Interface::readCourseData(gdioutput &gdi, const xmlobject &xo, bool updateClass,
@@ -1385,6 +1386,8 @@ void IOF30Interface::readEntryList(gdioutput &gdi, xmlobject &xo, bool removeNon
       }
     }
   }
+
+  oe.setExtraFeeNames(extraFeeNames);
 }
 
 void IOF30Interface::readServiceRequestList(gdioutput &gdi, xmlobject &xo, int &entRead, int &entFail) {
@@ -1534,9 +1537,8 @@ void IOF30Interface::readStartList(gdioutput &gdi, xmlobject &xo, int &entRead, 
 
     pc->synchronize();
   }
+  oe.setExtraFeeNames(extraFeeNames);
 }
-
-
 
 void IOF30Interface::readResultList(gdioutput &gdi, xmlobject &xo, int &entRead, int &entFail) {
   string ver;
@@ -1629,8 +1631,9 @@ void IOF30Interface::readResultList(gdioutput &gdi, xmlobject &xo, int &entRead,
     */
     pc->synchronize();
   }
-}
 
+  oe.setExtraFeeNames(extraFeeNames);
+}
 
 void IOF30Interface::readClassList(gdioutput &gdi, xmlobject &xo, int &entRead, int &entFail) {
   string ver;
@@ -1955,19 +1958,8 @@ pTeam IOF30Interface::readTeamEntry(gdioutput &gdi, xmlobject &xTeam,
     }
   }
 
-  double fee = 0, paid = 0, taxable = 0, percentage = 0;
-  wstring currency;
-  xmlList xAssigned;
-  xTeam.getObjects("AssignedFee", xAssigned);
-  for (size_t j = 0; j < xAssigned.size(); j++) {
-    getAssignedFee(xAssigned[j], fee, paid, taxable, percentage, currency);
-  }
-  fee += fee * percentage; // OLA / Eventor stupidity
-
-  di.setInt("Fee", oe.interpretCurrency(fee, currency));
-  di.setInt("Paid", oe.interpretCurrency(paid, currency));
-  di.setInt("Taxable", oe.interpretCurrency(fee, currency));
-
+  readFeesAndServices(xTeam, *t, nullptr);
+  
   xmlList xEntries;
   xTeam.getObjects("TeamEntryPerson", xEntries);
 
@@ -2232,18 +2224,7 @@ pRunner IOF30Interface::readPersonEntry(gdioutput &gdi, xmlobject &xo, pTeam tea
       di.setInt("EntryTime", t);
   }
  
-  double fee = 0, paid = 0, taxable = 0, percentage = 0;
-  wstring currency;
-  xmlList xAssigned;
-  xo.getObjects("AssignedFee", xAssigned);
-  for (size_t j = 0; j < xAssigned.size(); j++) {
-    getAssignedFee(xAssigned[j], fee, paid, taxable, percentage, currency);
-  }
-  fee += fee * percentage; // OLA / Eventor stupidity
-
-  di.setInt("Fee", oe.interpretCurrency(fee, currency));
-  di.setInt("Paid", oe.interpretCurrency(paid, currency));
-  di.setInt("Taxable", oe.interpretCurrency(fee, currency));
+  readFeesAndServices(xo, *r, r);
 
   // StartTimeAllocationRequest
   xmlobject sar = xo.getObject("StartTimeAllocationRequest");
@@ -2308,6 +2289,134 @@ pRunner IOF30Interface::readPersonEntry(gdioutput &gdi, xmlobject &xo, pTeam tea
   return r;
 }
 
+void IOF30Interface::readFeesAndServices(const xmlobject &xo, oAbstractRunner &tr, pRunner r) {
+  assert(r == nullptr || r == &tr);
+
+  auto di = tr.getDI(); 
+  double fee = 0, paid = 0, taxable = 0;
+  wstring currency;
+  xmlList xAssigned;
+  xo.getObjects("AssignedFee", xAssigned);
+ 
+  vector<FeeInfo> fees;
+  for (size_t j = 0; j < xAssigned.size(); j++) {
+    fees.emplace_back();
+    getAssignedFee(xAssigned[j], fees.back());
+    
+    if (fees.back().percentage > 0) {
+      // OLA / Eventor design: apply modification to already listed fees 
+      for (auto &f : fees) {
+        f.fee += f.fee * fees.back().percentage;
+      }
+      fees.pop_back();
+    }
+  }
+  
+  // Try to determine main fee
+  int mainIx = -1;
+  for (int i = 0; i < fees.size(); i++) {
+    if (mainIx == -1)
+      mainIx = 0;
+    else {
+      if (fees[i].taxable > fees[mainIx].taxable)
+        mainIx = i;
+      else if (fees[i].taxable == fees[mainIx].taxable &&
+               fees[i].fee > fees[mainIx].fee)
+        mainIx = i;
+    }
+  }
+
+  if (mainIx != -1) {
+    fee = fees[mainIx].fee;
+    paid = fees[mainIx].paid;
+    taxable = fees[mainIx].taxable;
+  }
+
+  // Add other fees as named extra fees, when possible
+  for (int i = 0; i < fees.size(); i++) {
+    if (i != mainIx) {
+      if (fees[i].name.empty()) {
+        // Cannot set named fee. Sum instead
+        fee += fees[i].fee;
+        paid += fees[i].paid;
+        taxable += fees[i].taxable;
+      }
+      else {
+        int feeId = fees[i].id;
+        if (feeId == 0) {
+          // Invent an id from the name (assumption: no mix of services with and without id)
+          for (auto &[id, n] : extraFeeNames) {
+            if (n.first == fees[i].name) {
+              feeId = id;
+              break;
+            }
+          }
+          if (feeId == 0) 
+            feeId = extraFeeNames.size() + 1;
+        }
+        extraFeeNames[feeId] = make_pair(fees[i].name, FeeType::Fee);
+        tr.setExtraFee(feeId, oe.interpretCurrency(fees[i].fee, currency),
+                              oe.interpretCurrency(fees[i].paid, currency));
+      }
+    }
+  }
+  // Rental card and other services. Services are set not cleared.
+  xmlList xServices;
+  double paidCard = 0;
+  xo.getObjects("ServiceRequest", xServices);
+  for (size_t j = 0; j < xServices.size(); j++) {
+    xmlobject xService = xServices[j].getObject("Service");
+    if (!xService)
+      continue;
+    string serviceType;
+    if (xService.getObjectString("type", serviceType) == "RentalCard" && r) {
+      r->setRentalCard(Card::Primary, true);
+      auto xFee = xServices[j].getObject("AssignedFee");
+      if (xFee) {
+        FeeInfo feeCard;
+        getAssignedFee(xFee, feeCard);
+        if (feeCard.fee > 0) {
+          // Assume fee for primary card
+          di.setInt("CardFee", oe.interpretCurrency(feeCard.fee, feeCard.currency));
+        }
+      }
+    }
+    else {
+      wstring name;
+      int serviceId = xService.getObjectInt("Id");
+      xService.getObjectString("Name", name);
+      if (serviceId == 0) {
+        // Invent an id from the name (assumption: no mix of services with and without id)
+        for (auto &[id, n] : extraFeeNames) {
+          if (n.first == name) {
+            serviceId = id;
+            break;
+          }
+        }
+        if (serviceId == 0)
+          serviceId = extraFeeNames.size() + 1;
+      }
+      extraFeeNames[serviceId] = make_pair(name, FeeType::Service);
+      
+      auto xFee = xServices[j].getObject("AssignedFee");
+      if (xFee) {
+        if (serviceId > 0) {
+          FeeInfo feeService;
+          getAssignedFee(xFee, feeService);
+
+          tr.setExtraFee(serviceId, oe.interpretCurrency(feeService.fee, currency),
+                                   oe.interpretCurrency(feeService.paid, currency));
+        }
+      }
+    }
+  }
+
+  // Store fees, including paid for card
+  di.setInt("Fee", oe.interpretCurrency(fee, currency));
+  di.setInt("Paid", oe.interpretCurrency(paid + paidCard, currency));
+  di.setInt("Taxable", oe.interpretCurrency(fee, currency));
+}
+
 pRunner IOF30Interface::readPersonStart(gdioutput &gdi, pClass pc, xmlobject &xo, pTeam team,
                                         const map<int, vector<LegInfo> > &teamClassConfig) {
   xmlobject xPers = xo.getObject("Person");
@@ -2368,6 +2477,8 @@ pRunner IOF30Interface::readPersonStart(gdioutput &gdi, pClass pc, xmlobject &xo
       rRace->setStartTime(parseISO8601Time(startTime), true, oBase::ChangeType::Update);
       rRace->storeDefaultStartTime();
     }
+
+    readFeesAndServices(starts[k], *rRace, rRace);
   }
 
   if (pc && (r->getClassId(false) == 0 || !r->hasFlag(oAbstractRunner::FlagUpdateClass)) )
@@ -2558,6 +2669,8 @@ pRunner IOF30Interface::readPersonResult(gdioutput &gdi, pClass pc, xmlobject &x
 
         vector<pair<int, pControl>> mp;
         rRace->addCard(*card, Card::Primary, mp);
+
+        readFeesAndServices(results[k], *rRace, rRace);
       }
     }
   }
@@ -2805,29 +2918,37 @@ void IOF30Interface::getAmount(const xmlobject &xAmount, double &amount, wstring
   }
 }
 
-void IOF30Interface::getFeeAmounts(const xmlobject &xFee, double &fee, double &taxable, double &percentage, wstring &currency) {
+void IOF30Interface::getFeeAmounts(const xmlobject &xFee, FeeInfo &fee) {
   xmlobject xAmount = xFee.getObject("Amount");
   xmlobject xPercentage = xFee.getObject("Percentage"); // Eventor / OLA stupidity
   if (xPercentage) {
     string tmp;
     xPercentage.getObjectString(0, tmp);
-    percentage = atof(tmp.c_str()) * 0.01;
+    fee.percentage = atof(tmp.c_str()) * 0.01;
   }
-  else
-    getAmount(xAmount, fee, currency);
-  getAmount(xFee.getObject("TaxableAmount"), taxable, currency);
+  else {
+    getAmount(xAmount, fee.fee, fee.currency);
+    getAmount(xFee.getObject("TaxableAmount"), fee.taxable, fee.currency);
+  }
 }
 
-void IOF30Interface::getAssignedFee(const xmlobject &xFee, double &fee, double &paid, double &taxable, double &percentage, wstring &currency) {
-  currency.clear();
+void IOF30Interface::getAssignedFee(const xmlobject &xFee, FeeInfo &fee) {
+  fee.currency.clear();
   if (xFee) {
-    getFeeAmounts(xFee.getObject("Fee"), fee, taxable, percentage, currency);
-    getAmount(xFee.getObject("PaidAmount"), paid, currency);
+    auto xFeeDef = xFee.getObject("Fee");
+    if (xFeeDef) {
+      fee.id = xFeeDef.getObjectInt("Id");
+      xFeeDef.getObjectString("Name", fee.name);
+      getFeeAmounts(xFeeDef, fee);
+    }
+    getAmount(xFee.getObject("PaidAmount"), fee.paid, fee.currency);
   }
 }
 
 void IOF30Interface::getFee(const xmlobject &xFee, FeeInfo &fee) {
-  getFeeAmounts(xFee, fee.fee, fee.taxable, fee.percentage, fee.currency);
+  getFeeAmounts(xFee, fee);
+  fee.id = xFee.getObjectInt("Id");
+  xFee.getObjectString("Name", fee.name);
 
   xFee.getObjectString("ValidFromTime", fee.fromTime);
   xFee.getObjectString("ValidToTime", fee.toTime);
@@ -2898,6 +3019,30 @@ void IOF30Interface::writeAssignedFee(xmlparser &xml, const oAbstractRunner &tr,
       xml.endTag();
     }
   }
+
+  for (auto &[id, amount, paid] : tr.getExtraFees()) {
+    if (amount == 0 && paid == 0)
+      continue;
+
+    auto name = extraFeeNames.find(id);
+    if (name == extraFeeNames.end())
+      continue;
+
+    if (name->second.second != FeeType::Fee)
+      continue;
+
+    xml.startTag("AssignedFee"); {
+      xml.startTag("Fee"); {
+        xml.write("Id", id);
+        xml.write("Name", name->second.first);
+        writeAmount(xml, "Amount", amount);
+      }
+      xml.endTag();
+
+      writeAmount(xml, "PaidAmount", paid);
+    }
+    xml.endTag();
+  }
 }
 
 void IOF30Interface::writeRentalCardService(xmlparser &xml, int cardFee, bool paid) const {
@@ -2933,6 +3078,44 @@ void IOF30Interface::writeRentalCardService(xmlparser &xml, int cardFee, bool pa
     }
   }
   xml.endTag();
+}
+
+void IOF30Interface::writeServiceFees(xmlparser &xml, const oAbstractRunner &tr) const {
+  for (auto &[id, amount, paid] : tr.getExtraFees()) {
+    if (amount == 0 && paid == 0)
+      continue;
+
+    auto name = extraFeeNames.find(id);
+    if (name == extraFeeNames.end())
+      continue;
+
+    if (name->second.second == FeeType::Fee)
+      continue;
+
+    xml.startTag("ServiceRequest"); {
+
+      xml.startTag("Service"); {
+        xml.write("Id", id);
+        xml.write("Name", name->second.first);
+      }
+      xml.endTag();
+
+      xml.startTag("AssignedFee"); {
+        xml.startTag("Fee"); {
+          xml.write("Id", id);
+          xml.write("Name", name->second.first);
+          writeAmount(xml, "Amount", amount);
+        }
+        xml.endTag();
+
+        if (paid) {
+          writeAmount(xml, "PaidAmount", paid);
+        }
+      }
+      xml.endTag();
+    }
+    xml.endTag();
+  }
 }
 
 void IOF30Interface::getAgeLevels(const vector<FeeInfo> &fees, const vector<int> &ix,
@@ -2977,12 +3160,26 @@ int getAgeFromDate(const wstring &date) {
     return 0;
 }
 
-void IOF30Interface::FeeInfo::add(IOF30Interface::FeeInfo &fi) {
-  fee += fi.fee;
-  fee += fee*percentage;
+void IOF30Interface::FeeInfo::combine(IOF30Interface::FeeInfo &fi) {
+  if (fee > 0 && fi.fee > 0) {
+    fee += fi.fee;
+    taxable += fi.taxable;
+  }
+  else if (percentage > 0 && fi.percentage > 0)
+    percentage += fi.percentage;
 
-  taxable += fi.taxable;
+  //adjustTimePeriod(fi);
+  //if (fi.fromTime.empty() || (fi.fromTime < toTime && !toTime.empty()))
+  //  fi.fromTime = toTime;
+}
 
+void IOF30Interface::FeeInfo::convertPercentage(FeeInfo &fi) {
+  fee = fi.fee * (1.0 + percentage);
+  taxable = fi.taxable;
+  //adjustTimePeriod(fi);
+}
+
+void IOF30Interface::FeeInfo::adjustTimePeriod(FeeInfo &fi) const {
   if (fi.toTime.empty() || (fi.toTime > fromTime && !fromTime.empty())) {
     fi.toTime = fromTime;
     if (!fi.toTime.empty()) {
@@ -2993,9 +3190,8 @@ void IOF30Interface::FeeInfo::add(IOF30Interface::FeeInfo &fi) {
       fi.toTime = convertSystemDate(Int64TenthSecondToSystemTime(sec));
     }
   }
-  //if (fi.fromTime.empty() || (fi.fromTime < toTime && !toTime.empty()))
-  //  fi.fromTime = toTime;
 }
+
 
 pClass IOF30Interface::readClass(const xmlobject &xclass,
                                  map<int, vector<LegInfo>> &teamClassConfig) {
@@ -3093,39 +3289,105 @@ pClass IOF30Interface::readClass(const xmlobject &xclass,
   if (raceClass) {
     xmlList xFees;
     raceClass.getObjects("Fee", xFees);
+    if (xFees.empty()) // Class fees can also be defined on the class itself
+      xclass.getObjects("Fee", xFees);
+
     if (xFees.size() > 0) {
       vector<FeeInfo> fees(xFees.size());
-      int feeIx = 0;
-      int feeLateIx = 0;
-      int feeRedIx = 0;
-      int feeRedLateIx = 0;
 
-      map<wstring, vector<int> > feePeriods;
+      map<wstring, vector<int>> feePeriods;
       for (size_t k = 0; k < xFees.size(); k++) {
         getFee(xFees[k], fees[k]);
       }
 
+      // Combine several posts and reduce number
       for (size_t k = 0; k < fees.size(); k++) {
-        for (size_t j = k+1; j < fees.size(); j++) {
-          if (fees[k].includes(fees[j]))
-            fees[j].add(fees[k]);
-          if (fees[j].includes(fees[k]))
-            fees[k].add(fees[j]);
+        for (size_t j = k + 1; j < fees.size(); j++) {
+          if (fees[j].includes(fees[k])) {
+            fees[k].combine(fees[j]);
+            if (fees[j].includes(fees[k])) {
+              fees.erase(fees.begin() + j);
+              j--;
+            }
+          }
+          else if (fees[k].includes(fees[j])) {
+            fees[j].combine(fees[k]);
+          }
         }
+      }
+      
+      // Convert percentage spec to absolute
+      for (size_t k = 0; k < fees.size(); k++) {
+        if (!fees[k].isPercentage())
+          continue;
+        
+        for (int j = 0; j < fees.size(); j++) {
+          if (j == k || fees[j].isPercentage())
+            continue;
+          if (fees[j].includes(fees[k]))
+            fees[k].convertPercentage(fees[j]);
+        }
+      }
+
+      // Adjust date limits to be non-overlapping
+      for (size_t k = 0; k < fees.size(); k++) {
+        for (size_t j = k + 1; j < fees.size(); j++) {
+          if (fees[j].includes(fees[k])) {
+            fees[k].adjustTimePeriod(fees[j]);
+          }
+          else if (fees[k].includes(fees[j])) {
+            fees[j].adjustTimePeriod(fees[k]);
+          }
+        }
+      }
+
+      // Store final date limits
+      for (size_t k = 0; k < fees.size(); k++) 
         feePeriods[fees[k].getDateKey()].push_back(k);
+
+      vector<int> normalIx, lateIx, lateIx2;
+
+      if (feePeriods.size() > 0)
+        normalIx = feePeriods.begin()->second;
+
+      if (feePeriods.size() > 1) {
+        lateIx = (++feePeriods.begin())->second;
+      }
+
+      if (feePeriods.size() > 2) {
+        lateIx2 = feePeriods.rbegin()->second;
       }
 
       wstring youthLimit;
       wstring seniorLimit;
+      int feeIx = 0;
+      int feeLateIx = 0;
+      int feeLate2Ix = -1;
 
-      vector<int> &earlyEntry = feePeriods.begin()->second;
-      getAgeLevels(fees, earlyEntry, feeIx, feeRedIx, youthLimit, seniorLimit);
-      const wstring &lastODate = fees[earlyEntry[0]].toTime;
-      if (!lastODate.empty()) {
-        oe.getDI().setDate("OrdinaryEntry", lastODate);
+      int feeRedIx = 0;
+      int feeRedLateIx = 0;
+      int feeRedLate2Ix = -1;
+
+      if (normalIx.size() > 0) {
+        getAgeLevels(fees, normalIx, feeIx, feeRedIx, youthLimit, seniorLimit);
+        const wstring &lastODate = fees[normalIx[0]].toTime;
+        if (!lastODate.empty()) {
+          oe.getDI().setDate("OrdinaryEntry", lastODate);
+        }
       }
-      vector<int> &lateEntry = feePeriods.rbegin()->second;
-      getAgeLevels(fees, lateEntry, feeLateIx, feeRedLateIx, youthLimit, seniorLimit);
+
+      if (lateIx.size() > 0) {
+        getAgeLevels(fees, lateIx, feeLateIx, feeRedLateIx, youthLimit, seniorLimit);
+
+        if (lateIx2.size() > 0) {
+          getAgeLevels(fees, lateIx2, feeLate2Ix, feeRedLate2Ix, youthLimit, seniorLimit);
+          
+          const wstring &lastODate = fees[lateIx[0]].toTime;
+          if (!lastODate.empty()) {
+            oe.getDI().setDate("SecondEntryDate", lastODate);
+          }
+        }
+      }
 
       if (!youthLimit.empty())
         oe.getDI().setInt("YouthAge", getAgeFromDate(youthLimit));
@@ -3134,10 +3396,19 @@ pClass IOF30Interface::readClass(const xmlobject &xclass,
         oe.getDI().setInt("SeniorAge", getAgeFromDate(seniorLimit));
 
       DI.setInt("ClassFee", oe.interpretCurrency(fees[feeIx].fee, fees[feeIx].currency));
-      DI.setInt("HighClassFee", oe.interpretCurrency(fees[feeLateIx].fee, fees[feeLateIx].currency));
+      if (feeLateIx >= 0)
+        DI.setInt("HighClassFee", oe.interpretCurrency(fees[feeLateIx].fee, fees[feeLateIx].currency));
+
+      if (feeLate2Ix >= 0)
+        DI.setInt("SecondHighClassFee", oe.interpretCurrency(fees[feeLate2Ix].fee, fees[feeLate2Ix].currency));
 
       DI.setInt("ClassFeeRed", oe.interpretCurrency(fees[feeRedIx].fee, fees[feeRedIx].currency));
-      DI.setInt("HighClassFeeRed", oe.interpretCurrency(fees[feeRedLateIx].fee, fees[feeRedLateIx].currency));
+
+      if (feeRedLateIx >= 0)
+        DI.setInt("HighClassFeeRed", oe.interpretCurrency(fees[feeRedLateIx].fee, fees[feeRedLateIx].currency));
+
+      if (feeRedLate2Ix >= 0)
+        DI.setInt("SecondHighClassFeeRed", oe.interpretCurrency(fees[feeRedLate2Ix].fee, fees[feeRedLate2Ix].currency));
 
       FeeStatistics feeStat;
       feeStat.fee = fees[feeIx].fee;
@@ -3152,7 +3423,7 @@ pClass IOF30Interface::readClass(const xmlobject &xclass,
   return pc;
 }
 
-void IOF30Interface::setupRelayClasses(const map<int, vector<LegInfo> > &teamClassConfig) {
+void IOF30Interface::setupRelayClasses(const map<int, vector<LegInfo>> &teamClassConfig) {
   for (map<int, vector<LegInfo> >::const_iterator it = teamClassConfig.begin();
        it != teamClassConfig.end(); ++it) {
     int classId = it->first;
@@ -3810,6 +4081,8 @@ void IOF30Interface::writeFees(xmlparser &xml, const oRunner &r) const {
 
   if (cardFee > 0) 
     writeRentalCardService(xml, cardFee, paidCard);
+
+  writeServiceFees(xml, r);
 }
 
 void IOF30Interface::writeTeamResult(xmlparser &xml, const oTeam &t, bool hasInputTime) {
@@ -3832,6 +4105,8 @@ void IOF30Interface::writeTeamResult(xmlparser &xml, const oTeam &t, bool hasInp
   }
 
   writeAssignedFee(xml, t, 0);
+  writeServiceFees(xml, t);
+
   xml.endTag();
 }
 
@@ -4241,6 +4516,8 @@ void IOF30Interface::writeTeamStart(xmlparser &xml, const oTeam &t) {
   }
 
   writeAssignedFee(xml, t, 0);
+  writeServiceFees(xml, t);
+
   xml.endTag();
 }
 

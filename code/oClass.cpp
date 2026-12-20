@@ -2940,8 +2940,7 @@ ClassMetaType oClass::interpretClassType() const {
 
   if (oe->classTypeNameToType.empty()) {
     // Lazy readout of baseclasstypes
-    wchar_t path[_MAX_PATH];
-    getUserFile(path, L"baseclass.xml");
+    auto path = getUserFile(L"baseclass.xml", Location::Both);
     xmlparser xml;
     xml.read(path);
     xmlobject cType = xml.getObject("BaseClassTypes");

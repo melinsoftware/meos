@@ -764,23 +764,29 @@ void HTMLWriter::parseTagName(const string &str, string &tag, wstring &name) {
 
 void HTMLWriter::enumTemplates(TemplateType type, vector<TemplateInfo> &descriptionFile) {
   vector<wstring> res;
+  set<wstring> found;
 
-  wchar_t listpath[MAX_PATH];
-  getUserFile(listpath, L"");
-  expandDirectory(listpath, L"*.meostmpl", res);
-  expandDirectory(listpath, L"*.template", res);
-  
+  auto expand = [&](const wstring &path) {
+    if (fileExists(path)) {
+      for (auto &f : expandDirectory(path, L"*.meostmpl"))
+        res.push_back(f.path);
+
+      for (auto &f : expandDirectory(path, L"*.template"))
+        res.push_back(f.path);
+    }
+  };
+
+  expand(getUserFile(L"", Location::New));
+  expand(getUserFile(L"", Location::Old));
+
   int userCounter = res.size();
 
 #ifdef _DEBUG
-  expandDirectory((wstring(programPath) + L".\\..\\Lists\\").c_str(), L"*.meostmpl", res);
-  expandDirectory((wstring(programPath) + L".\\..\\Lists\\").c_str(), L"*.template", res);
+  expand(wstring(programPath) + L".\\..\\Lists\\");
 #endif
 
-  if (exePath[0]) {
-    expandDirectory(exePath, L"*.meostmpl", res);
-    expandDirectory(exePath, L"*.template", res);
-  }
+  if (exePath[0]) 
+    expand(exePath);
 
   set<string> tags;
   auto fillInUsedFunctions = [](ifstream &file, TemplateInfo& ti) {

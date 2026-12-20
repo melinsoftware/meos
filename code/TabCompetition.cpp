@@ -56,7 +56,7 @@
 
 #include <io.h>
 
-void Setup(bool overwrite, bool overWriteall);
+void setup(bool overwrite, bool overWriteall);
 void exportSetup();
 void resetSaveTimer();
 extern bool enableTests;
@@ -162,8 +162,7 @@ bool TabCompetition::importFile(HWND hWnd, gdioutput &gdi)
 
     // Save base copy
     wstring base = constructBase(L"base", L"");
-    wchar_t newBase[_MAX_PATH];
-    getUserFile(newBase, base.c_str());
+    auto newBase = getUserFile(base, Location::New);
     oe->save(newBase, true, false);
     return true;
   }
@@ -307,9 +306,7 @@ void TabCompetition::loadConnectionPage(gdioutput &gdi)
     gdi.popX();
 
     if (oe->empty()) {
-      wchar_t bf[260];
-      getUserFile(bf, L"");
-      oe->enumerateCompetitions(bf, L"*.meos");
+      oe->enumerateCompetitions();
 
       gdi.dropLine(1);
       gdi.fillRight();
@@ -451,9 +448,8 @@ int TabCompetition::competitionCB(gdioutput &gdi, GuiEventType type, BaseInfo *d
       gdi.dropLine();
       gdi.addString("", 10, "help:29191");
       gdi.dropLine();
-      wchar_t FileNamePath[260];
-      getUserFile(FileNamePath, L"");
-      gdi.addStringUT(0, lang.tl(L"MeOS lokala datakatalog är: ") + FileNamePath);
+      auto fileNamePath = getUserFile(L"", Location::New);
+      gdi.addStringUT(0, lang.tl(L"MeOS lokala datakatalog är: ") + fileNamePath);
       gdi.dropLine();
 
       gdi.addCombo("EventorServer", 320, 100, eventorServer, L"Eventor server:");
@@ -497,7 +493,7 @@ int TabCompetition::competitionCB(gdioutput &gdi, GuiEventType type, BaseInfo *d
     else if (bi.id=="DoSetup") {
       wstring source = gdi.getText("Source");
       if (SetCurrentDirectory(source.c_str())) {
-        Setup(true, true);
+        setup(true, true);
         gdi.alert("Tillgängliga filer installerades. Starta om MeOS.");
         exit(0);
       }
@@ -515,10 +511,8 @@ int TabCompetition::competitionCB(gdioutput &gdi, GuiEventType type, BaseInfo *d
       gdi.dropLine();
       gdi.addString("", 10, "help:15491");
       gdi.dropLine();
-      wchar_t FileNamePath[260];
-      getUserFile(FileNamePath, L"");
-      gdi.addStringUT(0, lang.tl(L"MeOS lokala datakatalog är: ") + FileNamePath);
-
+      auto fileNamePath = getUserFile(L"", Location::New);
+      gdi.addStringUT(0, lang.tl(L"MeOS lokala datakatalog är: ") + fileNamePath);
       gdi.dropLine();
 
       wchar_t bf[260];
@@ -622,6 +616,32 @@ int TabCompetition::competitionCB(gdioutput &gdi, GuiEventType type, BaseInfo *d
       oe->setPayMode(bi.getExtraInt(), L"");
       loadSettings(gdi);
     }
+    else if (bi.id == "AddFee") {
+      saveSettings(gdi);
+      oe->setExtraFeeName(-1, lang.tl("Extra avgift"), FeeType::Service);
+      loadSettings(gdi);
+    }
+    else if (bi.id == "RemoveFee") {
+      int feeId = bi.getExtraInt();
+      if (oe->isExtraFeeIdUsed(feeId)) {
+        if (!gdi.ask(L"ask:removefee"))
+          return 0;
+
+        vector<pRunner> rr;
+        vector<pTeam> tt;
+        oe->getRunners(-1, -1, rr);
+        oe->getTeams(-1, tt);
+
+        for (auto r : rr)
+          r->setExtraFee(feeId, 0, 0);
+        for (auto t : tt)
+          t->setExtraFee(feeId, 0, 0);
+      }
+        
+      saveSettings(gdi);
+      oe->setExtraFeeName(bi.getExtraInt(), L"", FeeType::Service);
+      loadSettings(gdi);
+    }
     else if (bi.id=="SaveSettings") {
       saveSettings(gdi);
       loadPage(gdi);
@@ -719,7 +739,7 @@ int TabCompetition::competitionCB(gdioutput &gdi, GuiEventType type, BaseInfo *d
     }
     else if (bi.id=="Reset") {
       if (gdi.ask(L"Vill då återställa inställningar och skriva över egna databaser?"))
-        Setup(true, true);
+        setup(true, true);
     }
     else if (bi.id=="ConnectMySQL")
       loadConnectionPage(gdi);
@@ -788,8 +808,7 @@ int TabCompetition::competitionCB(gdioutput &gdi, GuiEventType type, BaseInfo *d
 
       // Save base copy
       wstring base = constructBase(L"base", L"");
-      wchar_t newBase[_MAX_PATH];
-      getUserFile(newBase, base.c_str());
+      auto newBase = getUserFile(base, Location::New);
       if (!fileExists(newBase))
         oe->save(newBase, true, false);
 
@@ -814,9 +833,7 @@ int TabCompetition::competitionCB(gdioutput &gdi, GuiEventType type, BaseInfo *d
       gdi.addString("", 0, "Klart");
       gdi.dropLine();
 
-      wchar_t bf[260];
-      getUserFile(bf, L"");
-      oe->enumerateCompetitions(bf, L"*.meos");
+      oe->enumerateCompetitions();
       oe->updateTabs(true);
       gdi.addButton("MultiEvent", "Återgå", CompetitionCB);
       gdi.refresh();
@@ -936,9 +953,9 @@ int TabCompetition::competitionCB(gdioutput &gdi, GuiEventType type, BaseInfo *d
 
         vector<pRunner> changedClass, changedClassNoResult, assignedVacant,newEntries,notTransfered, failedTarget;
 
-        oe->transferResult(nextStage, allTransfer,  method, transferNoCompet,
-                           changedClass, changedClassNoResult, assignedVacant, 
-                           newEntries, notTransfered, failedTarget);
+        auto runnerMap = oe->transferResult(nextStage, allTransfer, method, transferNoCompet,
+                                            changedClass, changedClassNoResult, assignedVacant,
+                                            newEntries, notTransfered, failedTarget);
         bool fixedProblem = false;
 
         if (!changedClass.empty()) {
@@ -990,8 +1007,14 @@ int TabCompetition::competitionCB(gdioutput &gdi, GuiEventType type, BaseInfo *d
           displayRunners(gdi, failedTarget);
         }
 
-        vector<pTeam> newEntriesT, notTransferedT, failedTargetT;
-        oe->transferResult(nextStage, method, newEntriesT, notTransferedT, failedTargetT);
+        //vector<pTeam> newEntriesT, notTransferedT, failedTargetT;
+        //oe->transferResult(nextStage, method, newEntriesT, notTransferedT, failedTargetT);
+        vector<pTeam> newEntriesT, notTransferedT, failedTargetT, changedClassT,
+                      changedClassNoResultT, notTransferredT;
+        oe->transferResult(nextStage, runnerMap, allTransfer, method, transferNoCompet, 
+                           changedClassT, changedClassNoResultT, newEntriesT, 
+                           notTransferredT, failedTargetT);
+
         nextStage.transferListsAndSave(*oe);
         oe->updateTabs(true);
         gdi.dropLine();
@@ -1334,9 +1357,9 @@ int TabCompetition::competitionCB(gdioutput &gdi, GuiEventType type, BaseInfo *d
 
       int selected = 0; // Select next event by default
       for (int k = events.size()-1; k>=0; k--) {
-        wstring n = events[k].Name + L" (" + events[k].Date + L")";
+        wstring n = events[k].name + L" (" + events[k].date + L")";
         gdi.addItem("EventorSel", n, k);
-        if (now < events[k].Date || selected == 0)
+        if (now < events[k].date || selected == 0)
           selected = k;
       }
       gdi.selectItemByData("EventorSel", selected);
@@ -1383,7 +1406,7 @@ int TabCompetition::competitionCB(gdioutput &gdi, GuiEventType type, BaseInfo *d
       if (cmp && ci) {
         gdi.setData("EventIndex", lbi.data);
         gdi.setData("EventorId", ci->Id);
-        gdi.addString("", boldLarge, L"Hämta tävlingsdata för X#" + ci->Name);
+        gdi.addString("", boldLarge, L"Hämta tävlingsdata för X#" + ci->name);
         gdi.dropLine(0.5);
 
         gdi.fillRight();
@@ -2343,7 +2366,7 @@ int TabCompetition::restoreCB(gdioutput &gdi, GuiEventType type, BaseInfo *data)
   const BackupInfo &bi = oe->getBackup(id);
 
   if (ti.id == "") {
-    wstring fi(bi.FullPath);
+    wstring fi(bi.fullPath);
     if (!oe->open(fi, false, false, false)) {
       gdi.alert("Kunde inte öppna tävlingen.");
     }
@@ -2361,7 +2384,7 @@ int TabCompetition::restoreCB(gdioutput &gdi, GuiEventType type, BaseInfo *data)
     }
   }
   else if (ti.id == "EraseBackup") {
-    if (gdi.ask(L"Vill du ta bort alla säkerhetskopior på X?#" + bi.Name)) {
+    if (gdi.ask(L"Vill du ta bort alla säkerhetskopior på X?#" + bi.name)) {
       gdi.setWaitCursor(true);
       oe->deleteBackups(bi);
       listBackups(gdi);
@@ -2371,8 +2394,7 @@ int TabCompetition::restoreCB(gdioutput &gdi, GuiEventType type, BaseInfo *data)
 }
 
 void TabCompetition::listBackups(gdioutput &gdi) {
-  wchar_t bf[260];
-  getUserFile(bf, L"");
+  auto bf = getUserFile(L"", Location::New);
   int yo = gdi.getOffsetY();
   gdi.clearPage(false);
   oe->enumerateBackups(bf);
@@ -2412,13 +2434,12 @@ void TabCompetition::loadAboutPage(gdioutput &gdi) const
   gdi.addString("", fontMediumPlus, makeDash(L"Om MeOS - ett Mycket Enkelt OrienteringsSystem")).setColor(colorDarkBlue);
   gdi.dropLine(1);
 
-  wchar_t FileNamePath[260];
-  getUserFile(FileNamePath, L"");
+  auto fileNamePath = getUserFile(L"", Location::New);
   gdi.pushX();
   gdi.fillRight();
   gdi.addString("", 0, "MeOS lokala datakatalog är: ");
   gdi.fillDown();
-  gdi.addString("fnpath", 0, FileNamePath, CompetitionCB);
+  gdi.addString("fnpath", 0, fileNamePath, CompetitionCB);
   gdi.popX();
   gdi.dropLine(0.5);
   RECT rc = { gdi.getCX(), gdi.getCY(), gdi.getPageX(), gdi.getCY() + 2 };
@@ -2517,9 +2538,7 @@ bool TabCompetition::loadPage(gdioutput &gdi)
 
     gdi.addSelection("CmpSel", 300, 400, CompetitionCB, L"Välj tävling:");
 
-    wchar_t bf[260];
-    getUserFile(bf, L"");
-    oe->enumerateCompetitions(bf, L"*.meos");
+    oe->enumerateCompetitions();
     oe->fillCompetitions(gdi, "CmpSel",0);
     gdi.autoGrow("CmpSel");
     gdi.selectFirstItem("CmpSel");
@@ -2923,15 +2942,15 @@ void TabCompetition::getEventorCompetitions(gdioutput &gdi,
 
   for (size_t k = 0; k < xmlEvents.size(); k++) {
     CompetitionInfo ci;
-    xmlEvents[k].getObjectString("Name", ci.Name);
+    xmlEvents[k].getObjectString("Name", ci.name);
     ci.Id = xmlEvents[k].getObjectInt("EventId");
     xmlobject date = xmlEvents[k].getObject("StartDate");
-    date.getObjectString("Date", ci.Date);
+    date.getObjectString("Date", ci.date);
     if (date.getObject("Clock"))
       date.getObjectString("Clock", ci.firstStart);
 
     if (useEventorUTC()) {
-      int offset = getTimeZoneInfo(ci.Date) * timeConstSecond;
+      int offset = getTimeZoneInfo(ci.date) * timeConstSecond;
       int t = convertAbsoluteTimeISO(ci.firstStart);
       int nt = t - offset;
       int dayOffset = 0;
@@ -2945,7 +2964,7 @@ void TabCompetition::getEventorCompetitions(gdioutput &gdi,
       }
       ci.firstStart = formatTimeHMS(nt, SubSecond::Off);
       if (dayOffset)
-        ci.Date = addOrSubtractDays(ci.Date, dayOffset);
+        ci.date = addOrSubtractDays(ci.date, dayOffset);
     }
 
     xmlEvents[k].getObjectString("WebURL", ci.url);
@@ -3167,9 +3186,7 @@ void TabCompetition::loadMultiEvent(gdioutput &gdi) {
   wstring postEvent = oe->getDCI().getString("PostEvent");
 
   gdi.addSelection("PreEvent", 300, 200, CompetitionCB, L"Föregående etapp:", L"Välj den etapp som föregår denna tävling");
-  wchar_t bf[260];
-  getUserFile(bf, L"");
-  oe->enumerateCompetitions(bf, L"*.meos");
+  oe->enumerateCompetitions();
 
   oe->fillCompetitions(gdi, "PreEvent", 1, preEvent);
   gdi.addItem("PreEvent", lang.tl("Ingen / okänd"), -2);
@@ -4189,10 +4206,12 @@ void TabCompetition::loadSettings(gdioutput &gdi) {
   gdi.clearPage(false);
 
   gdi.addString("", boldLarge, "Tävlingsinställningar");
+  
+  int left = gdi.getCX();
   gdi.dropLine(0.5);
   vector<string> fields;
   gdi.pushY();
-  gdi.addString("", 1, "Adress och kontakt");
+  gdi.addString("", 1 | Capitalize, "Adress och kontakt");
   fields.push_back("Organizer");
   fields.push_back("CareOf");
   fields.push_back("Street");
@@ -4203,7 +4222,7 @@ void TabCompetition::loadSettings(gdioutput &gdi) {
   oe->getDI().buildDataFields(gdi, fields, 32);
 
   gdi.dropLine(0.3);
-  gdi.addString("", 1, "Betalningsinformation");
+  gdi.addString("", 1 | Capitalize, "Betalningsinformation");
   fields.clear();
   fields.push_back("Account");
   fields.push_back("PaymentDue");
@@ -4211,21 +4230,37 @@ void TabCompetition::loadSettings(gdioutput &gdi) {
   oe->getDI().buildDataFields(gdi, fields, 32);
 
   gdi.dropLine(0.2);
-  gdi.addString("", 1, "Tidszon");
+  gdi.addString("", 1 | Capitalize, "Tidszon");
 
   gdi.dropLine(0.3);
   gdi.addCheckbox("UTC", "Exportera tider i UTC", nullptr, oe->getDCI().getInt("UTC") != 0);
 
   gdi.dropLine(0.2);
-  gdi.addString("", 1, "Brickhantering");
+  gdi.addString("", 1 | Capitalize, "Brickhantering");
 
   gdi.dropLine(0.3);
   gdi.addCheckbox("OldCards", "Hindra användning av äldre brickor", nullptr, oe->deprecateOldCards());
+  
+  gdi.fillDown();
+  gdi.addString("", 1 | Capitalize, "Tävlingsregler");
+  fields.clear();
+  gdi.fillRight();
+  gdi.pushX();
+  fields.push_back("MaxTime");
+  if (oe->getMeOSFeatures().hasFeature(MeOSFeatures::Feature::Rogaining)) {
+    fields.push_back("DiffTime");
+    fields.push_back("ScoreDecimal");
+  }
+  gdi.fillDown();
+  oe->getDI().buildDataFields(gdi, fields, 10);
+  
+  gdi.dropLine(1);
+  int bottom = gdi.getCY();
 
   gdi.newColumn();
   gdi.popY();
 
-  gdi.addString("", 1, "Avgifter");
+  gdi.addString("", 1 | Capitalize, "Avgifter");
   fields.clear();
   gdi.fillRight();
   gdi.pushX();
@@ -4264,7 +4299,7 @@ void TabCompetition::loadSettings(gdioutput &gdi) {
   gdi.dropLine(3);
 
 
-  gdi.addString("", 1, "Åldersgränser, reducerad anmälningsavgift");
+  gdi.addString("", 1 | Capitalize, "Åldersgränser, reducerad anmälningsavgift");
   gdi.addString("", 0, "Ungdomar och äldre kan få reducerad avgift");
   gdi.dropLine(0.5);
 
@@ -4320,7 +4355,7 @@ void TabCompetition::loadSettings(gdioutput &gdi) {
 
   gdi.dropLine(0.3);
 
-  gdi.addString("", 1, "Valuta");
+  gdi.addString("", 1 | Capitalize, "Valuta");
   fields.clear();
   fields.push_back("CurrencySymbol");
   fields.push_back("CurrencyCode");
@@ -4350,7 +4385,7 @@ void TabCompetition::loadSettings(gdioutput &gdi) {
   gdi.popX();
   gdi.dropLine(3);
 
-  gdi.fillDown();
+/*  gdi.fillDown();
   gdi.addString("", 1, "Tävlingsregler");
   fields.clear();
   gdi.fillRight();
@@ -4363,26 +4398,26 @@ void TabCompetition::loadSettings(gdioutput &gdi) {
   gdi.fillDown();
   oe->getDI().buildDataFields(gdi, fields, 10);
   oe->getDI().fillDataFields(gdi);
+*/
+  oe->getDI().fillDataFields(gdi);
 
   handler->update(gdi, false);
 
   gdi.dropLine(1);
-  int bottom = gdi.getCY();
-
+  bottom = max(gdi.getCY(), bottom);
 
   gdi.newColumn();
   gdi.popY();
   gdi.pushX();
   gdi.fillDown();
-  gdi.addString("", 1, "Betalningsmetoder"); 
-  gdi.dropLine();
+  gdi.addString("", 1 | Capitalize, "Betalningsmetoder");
+  gdi.dropLine(0.5);
   gdi.addString("", 10, "help:paymentmodes");
   gdi.dropLine();
   vector< pair<wstring, size_t> > modes;
   oe->getPayModes(modes);
   for (size_t k = 0; k < modes.size(); k++) {
     gdi.fillRight();
-    string ms = itos(modes[k].second);
     gdi.addInput("M" + itos(k), modes[k].first, 24).setExtra(modes[k].second);
     if (k > 0)
       gdi.addButton(gdi.getCX(), gdi.getCY(), gdi.scaleLength(20),
@@ -4398,10 +4433,41 @@ void TabCompetition::loadSettings(gdioutput &gdi) {
   }
 
   gdi.fillDown();
-  gdi.addString("", 1, "Extra datafält");
-  gdi.dropLine(0.2);
+  gdi.addString("", 1 | Capitalize, "Extra avgiftstyper");
+  gdi.dropLine(0.5);
+  gdi.fillRight();
+  gdi.addButton("AddFee", "Lägg till", CompetitionCB);
+  gdi.fillDown();
+  gdi.addString("", 10, "help:feetypes");
+  gdi.popX();
+  gdi.dropLine();
+  auto feeNames = oe->getExtraFeeNames();
+  for (auto &[id, fee] : feeNames) {
+    gdi.fillRight();
+    gdi.addInput("FeeType" + itos(id), fee.first, 24).setExtra(id);
+    auto sid = "FeeService" + itos(id);
+    gdi.addSelection(sid, 100, 50);
+    gdi.setItems(sid, { {lang.tl("Avgift"), 0}, {lang.tl("Tjänst"), 1} });
+    gdi.autoGrow(sid.c_str());
+    gdi.selectItemByData(sid, fee.second == FeeType::Fee ? 0 : 1);
+    gdi.addButton(gdi.getCX(), gdi.getCY(), gdi.scaleLength(20),
+                  "RemoveFee", makeDash(L"-"), CompetitionCB,
+                  L"Ta bort", false, false).setExtra(id);
 
-  gdi.addSelection("DataFields", 200, 200, CompetitionCB, L"Sida:");
+    gdi.dropLine(2.5);
+    gdi.popX();
+  }
+
+  gdi.fillDown();
+  gdi.addString("", 1 | Capitalize, "Extra datafält");
+  gdi.dropLine(0.4);
+
+  gdi.fillRight();
+  gdi.addString("", 0, "Sida:");
+  gdi.dropLine(-0.2);
+  gdi.fillDown();
+  gdi.addSelection("DataFields", 200, 200, CompetitionCB);
+  gdi.popX();
   gdi.addItem("DataFields", lang.tl("Deltagare"), 0);
   gdi.addItem("DataFields", lang.tl("Lag"), 1);
   gdi.addItem("DataFields", lang.tl("Klass"), 2);
@@ -4413,6 +4479,7 @@ void TabCompetition::loadSettings(gdioutput &gdi) {
   bottom = max(bottom, gdi.getCY());
   gdi.popX();
   gdi.setCY(bottom);
+  gdi.setCX(left);
   gdi.fillRight();
   gdi.addButton("SaveSettings", "Spara", CompetitionCB).setDefault();
   gdi.addButton("Cancel", "Avbryt", CompetitionCB).setCancel();
@@ -4548,6 +4615,20 @@ void TabCompetition::saveExtraFields(gdioutput& gdi, oEvent::ExtraFieldContext t
 }
 
 void TabCompetition::saveSettings(gdioutput &gdi) {
+  auto feeNames = oe->getExtraFeeNames();
+  for (auto &[id, fee] : feeNames) {
+    const wstring &name = gdi.getText("FeeType" + itos(id));
+    if (name.empty())
+      throw meosException(lang.tl("Namnet kan inte vara tomt") + L" (" + fee.first + L")");
+    feeNames[id].first = name;
+
+    auto sid = "FeeService" + itos(id);
+    int typeIx = gdi.getSelectedItem(sid).first;
+
+    feeNames[id].second = typeIx == 0 ? FeeType::Fee : FeeType::Service;
+  }
+  oe->setExtraFeeNames(feeNames);
+
   vector<string> fields = { "CardFee", "EliteFee", "EntryFee", "YouthFee" };
   vector<int> fees(4);
   
@@ -4794,8 +4875,7 @@ void TabCompetition::mergeCompetition(gdioutput &gdi) {
           tc->oe->duplicate(anno, true);
 
           if (!thisFile.empty()) {
-            wchar_t newBase[_MAX_PATH];
-            getUserFile(newBase, thisFile.c_str());
+            auto newBase = getUserFile(thisFile, Location::New);
             mergeEvent->save(newBase, true, false);
           }
 
@@ -4915,8 +4995,7 @@ void TabCompetition::mergeCompetition(gdioutput &gdi) {
           }
 
           if (!baseFile.empty()) {
-            wchar_t base[_MAX_PATH];
-            getUserFile(base, baseFile.c_str());
+            auto base = getUserFile(baseFile, Location::New);
             baseEvent = make_shared<oEvent>(gdi);
             bool ok = false;
             try {

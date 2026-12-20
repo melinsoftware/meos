@@ -1807,23 +1807,21 @@ void oFreeImport::addEntries(pEvent oe, const vector<oEntryBlock> &entries)
   oe->makeUniqueTeamNames();
 }
 
-void oFreeImport::load()
-{
-  wchar_t bf[260];
+void oFreeImport::load() {
   bool warn=false;
-  getUserFile(bf, L"wfamily.mwd");
+  auto bf = getUserFile(L"wfamily.mwd", Location::Both);
   try {
     familyDB.load(bf);
   } catch(std::exception &) {warn=true;}
-  getUserFile(bf, L"wgiven.mwd");
+  bf = getUserFile(L"wgiven.mwd", Location::Both);
   try {
     givenDB.load(bf);
   } catch(std::exception &) {warn=true;}
-  getUserFile(bf, L"wclub.mwd");
+  bf = getUserFile(L"wclub.mwd", Location::Both);
   try {
     clubDB.load(bf);
   } catch(std::exception &) {warn=true;}
-  getUserFile(bf, L"wclass.mwd");
+  bf = getUserFile(L"wclass.mwd", Location::Both);
   try {
     classDB.load(bf);
   } catch(std::exception &) {warn=true;}
@@ -1859,28 +1857,26 @@ void oEvent::init(oFreeImport &fi) {
   fi.init(Runners, Clubs, Classes);
 }
 
-void oFreeImport::save() const
-{
-  wchar_t bf[260];
+void oFreeImport::save() const {
   wstring bu;
-  getUserFile(bf, L"wfamily.mwd");
-  bu=wstring(bf)+L".old";
+  auto bf = getUserFile(L"wfamily.mwd", Location::New);
+  bu = wstring(bf) + L".old";
   _wremove(bu.c_str());
-  _wrename(bf, bu.c_str());
+  _wrename(bf.c_str(), bu.c_str());
   familyDB.save(bf);
-  getUserFile(bf, L"wgiven.mwd");
-  bu=wstring(bf)+L".old";
+  bf = getUserFile(L"wgiven.mwd", Location::New);
+  bu = wstring(bf) + L".old";
   _wremove(bu.c_str());
-  _wrename(bf, bu.c_str());
+  _wrename(bf.c_str(), bu.c_str());
   givenDB.save(bf);
-  getUserFile(bf, L"wclub.mwd");
-  bu=wstring(bf)+L".old";
+  bf = getUserFile(L"wclub.mwd", Location::New);
+  bu = wstring(bf) + L".old";
   _wremove(bu.c_str());
-  _wrename(bf, bu.c_str());
+  _wrename(bf.c_str(), bu.c_str());
   clubDB.save(bf);
-  getUserFile(bf, L"wclass.mwd");
-  bu=wstring(bf)+L".old";
+  bf = getUserFile(L"wclass.mwd", Location::New);
+  bu = wstring(bf) + L".old";
   _wremove(bu.c_str());
-  _wrename(bf, bu.c_str());
+  _wrename(bf.c_str(), bu.c_str());
   classDB.save(bf);
 }

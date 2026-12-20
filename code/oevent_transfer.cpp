@@ -729,12 +729,15 @@ wstring oEvent::cloneCompetition(bool cloneRunners, bool cloneTimes,
     }
   }
 
-  vector<pRunner> changedClass, changedClassNoResult, assignedVacant, newEntries, notTransfered, noAssign;
+  vector<pRunner> changedClass, changedClassNoResult, assignedVacant, newEntries, notTransferred, noAssign;
   set<int> dummy;
-  transferResult(ce, dummy, TransferAnyway, false, changedClass, changedClassNoResult, assignedVacant, newEntries, notTransfered, noAssign);
+  auto rMap = transferResult(ce, dummy, TransferAnyway, false, changedClass,
+                             changedClassNoResult, assignedVacant, newEntries,
+                             notTransferred, noAssign);
 
-  vector<pTeam> newEntriesT, notTransferedT, noAssignT;
-  transferResult(ce, TransferAnyway, newEntriesT, notTransferedT, noAssignT);
+  vector<pTeam> newEntriesT, notTransferedT, noAssignT, changedClassT, changedClassNoResultT, notTransferredT;
+  transferResult(ce, rMap, dummy, TransferAnyway, false, changedClassT, 
+                 changedClassNoResultT, newEntriesT, notTransferredT, noAssignT);
 
   int eventNumberCurrent = getStageNumber();
   if (eventNumberCurrent <= 0) {
@@ -768,7 +771,7 @@ wstring oEvent::cloneCompetition(bool cloneRunners, bool cloneTimes,
 
     swap(ce.generalResults, generalResults);
   }
-  return ce.CurrentFile;
+  return ce.currentFile;
 }
 
 void oEvent::transferListsAndSave(const oEvent &src) {
@@ -853,7 +856,7 @@ bool checkTargetClass(pRunner target, pRunner source,
         int oldSN = target->getStartNo();
         int oldClass = target->getClassId(false);
         pRunner tgt = targetVacant[posToUse];
-        target->cloneStartTime(tgt);
+        target->cloneStartTime(*tgt);
         target->setBib(tgt->getBib(), 0, false);
         target->setStartNo(tgt->getStartNo(), oBase::ChangeType::Update);
         target->setClassId(tgt->getClassId(false), false);
@@ -898,28 +901,7 @@ size_t levenshtein_distance(const wstring &s, const wstring &t) {
   return d[n * m - 1];
 }
 
-void oEvent::transferResult(oEvent &ce,
-                            const set<int> &allowNewEntries,
-                            ChangedClassMethod changeClassMethod,
-                            bool transferAllNoCompete,
-                            vector<pRunner> &changedClass,
-                            vector<pRunner> &changedClassNoResult,
-                            vector<pRunner> &assignedVacant,
-                            vector<pRunner> &newEntries,
-                            vector<pRunner> &notTransfered,
-                            vector<pRunner> &noAssignmentTarget) {
-
-  inthashmap processed(ce.Runners.size());
-  inthashmap used(Runners.size());
-
-  changedClass.clear();
-  changedClassNoResult.clear();
-  assignedVacant.clear();
-  newEntries.clear();
-  notTransfered.clear();
-  noAssignmentTarget.clear();
-
-  // Setup class map this id -> dst id
+map<int, int> oEvent::getClassTransferMap(const oEvent &ce) const {
   map<int, int> classMap;
   for (auto &c : Classes) {
     pClass dCls = ce.getClass(c.Id);
@@ -931,6 +913,32 @@ void oEvent::transferResult(oEvent &ce,
     if (dCls)
       classMap[c.Id] = dCls->getId();
   }
+  return classMap;
+}
+
+map<int, int> oEvent::transferResult(oEvent &ce,
+                                     const set<int> &allowNewEntries,
+                                     ChangedClassMethod changeClassMethod,
+                                     bool transferAllNoCompete,
+                                     vector<pRunner> &changedClass,
+                                     vector<pRunner> &changedClassNoResult,
+                                     vector<pRunner> &assignedVacant,
+                                     vector<pRunner> &newEntries,
+                                     vector<pRunner> &notTransfered,
+                                     vector<pRunner> &noAssignmentTarget) {
+
+  inthashmap processed(ce.Runners.size());
+  inthashmap used(Runners.size());
+  map<int, int> src2DstRunner;
+  changedClass.clear();
+  changedClassNoResult.clear();
+  assignedVacant.clear();
+  newEntries.clear();
+  notTransfered.clear();
+  noAssignmentTarget.clear();
+
+  // Setup class map this id -> dst id
+  auto classMap = getClassTransferMap(ce);
 
   vector<pRunner> targetRunners;
   vector<pRunner> targetVacant;
@@ -972,6 +980,8 @@ void oEvent::transferResult(oEvent &ce,
         (it->getName() == r->getName()) || (cnA == cnB && ccnA == ccnB)) {
       processed.insert(it->Id, 1);
       used.insert(r->Id, 1);
+      src2DstRunner[r->getId()] = it->getId();
+
       if (checkTargetClass(it, r, ce.Classes, targetVacant, changedClass, changeClassMethod))
         it->setInputData(*r);
       else {
@@ -1003,6 +1013,8 @@ void oEvent::transferResult(oEvent &ce,
         if ((id1>0 && id1 == id2) || (it->getName() == r->getName() && it->getClub() == r->getClub())) {
           processed.insert(it->Id, 1);
           used.insert(r->Id, 1);
+          src2DstRunner[r->getId()] = it->getId();
+
           if (checkTargetClass(it, r, ce.Classes, targetVacant, changedClass, changeClassMethod))
             it->setInputData(*r);
           else {
@@ -1026,6 +1038,8 @@ void oEvent::transferResult(oEvent &ce,
 
     remainingRunners.push_back(&*it2);
   }
+
+  sort(remainingRunners.begin(), remainingRunners.end(), [](pRunner a, pRunner b) {return a->Id < b->Id; });
 
   if (processed.size() < int(targetRunners.size()) && !remainingRunners.empty()) {
     // Lookup by name / ext id
@@ -1059,6 +1073,8 @@ void oEvent::transferResult(oEvent &ce,
         pRunner &src = remainingRunners[cnd[0]];
         processed.insert(it->Id, 1);
         used.insert(src->Id, 1);
+        src2DstRunner[src->getId()] = it->getId();
+
         if (checkTargetClass(it, src, ce.Classes, targetVacant, changedClass, changeClassMethod)) {
           it->setInputData(*src);
         }
@@ -1089,6 +1105,7 @@ void oEvent::transferResult(oEvent &ce,
           pRunner winner = remainingRunners[winnerIx];
           remainingRunners[winnerIx] = 0;
 
+          src2DstRunner[winner->getId()] = it->getId();
           used.insert(winner->Id, 1);
           if (checkTargetClass(it, winner, ce.Classes, targetVacant, changedClass, changeClassMethod)) {
             it->setInputData(*winner);
@@ -1130,7 +1147,6 @@ void oEvent::transferResult(oEvent &ce,
     int dstPointer = 0;
   }
   
-
   // Transfer vacancies
   for (size_t k = 0; k < remainingRunners.size(); k++) {
     pRunner src = remainingRunners[k];
@@ -1150,23 +1166,26 @@ void oEvent::transferResult(oEvent &ce,
       targetVacant->setName(src->sName, false);
       targetVacant->setClub(src->getClub());
       targetVacant->setCardNo(src->getCardNo(), oRunner::UpdateType::Automatic, false);
-      targetVacant->cloneData(src);
+      targetVacant->cloneData(*src);
       assignedVacant.push_back(targetVacant);
     }
     else {
-      pClass dstClass = ce.getClass(src->getClassId(false));
+      auto dstClassId = classMap.find(src->getClassId(false));
+      if (dstClassId == classMap.end())
+        continue;
+
+      pClass dstClass = ce.getClass(dstClassId->second);
       if (dstClass && compareClassName(dstClass->getName(), src->getClass(false))) {
         if ((!src->hasFlag(oAbstractRunner::FlagTransferSpecified) && allowNewEntries.count(src->getClassId(false)))
             || src->hasFlag(oAbstractRunner::FlagTransferNew)) {
           if (src->getClubId() > 0)
             ce.getClubCreate(src->getClubId(), src->getClub());
 
-          if (!classMap.count(src->getClassId(false)))
-            continue;
-
-          pRunner dst = ce.addRunner(src->sName, src->getClub(), classMap[src->getClassId(false)],
+          
+          pRunner dst = ce.addRunner(src->sName, src->getClub(), dstClassId->second,
                                      src->getCardNo(), src->getBirthDate(), true);
-          dst->cloneData(src);
+          src2DstRunner[src->getId()] = dst->getId();
+          dst->cloneData(*src);
           dst->setInputData(*src);
           newEntries.push_back(dst);
         }
@@ -1179,7 +1198,8 @@ void oEvent::transferResult(oEvent &ce,
 
           pRunner dst = ce.addRunner(src->sName, src->getClub(), classMap[src->getClassId(false)],
                                      0, src->getBirthDate(), true);
-          dst->cloneData(src);
+          src2DstRunner[src->getId()] = dst->getId();
+          dst->cloneData(*src);
           dst->setInputData(*src);
           dst->setStatus(StatusNotCompeting, true, ChangeType::Update);
           notTransfered.push_back(dst);
@@ -1200,10 +1220,17 @@ void oEvent::transferResult(oEvent &ce,
       }
     }
   }
+
+  return src2DstRunner;
 }
 
 void oEvent::transferResult(oEvent &ce,
+                            const map<int, int> &runnerSrcId2Dst,
+                            const set<int> &allowNewEntries,
                             ChangedClassMethod changeClassMethod,
+                            bool transferAllNoCompete,
+                            vector<pTeam> &changedClass,
+                            vector<pTeam> &changedClassNoResult,
                             vector<pTeam> &newEntries,
                             vector<pTeam> &notTransfered,
                             vector<pTeam> &noAssignmentTarget) {
@@ -1216,13 +1243,28 @@ void oEvent::transferResult(oEvent &ce,
   noAssignmentTarget.clear();
 
   vector<pTeam> targetTeams;
-
   targetTeams.reserve(ce.Teams.size());
-  for (oTeamList::iterator it = ce.Teams.begin(); it != ce.Teams.end(); ++it) {
-    if (!it->skip()) {
-      targetTeams.push_back(&*it);
-    }
+  for (auto &tt : ce.Teams) {
+    if (!tt.skip()) 
+      targetTeams.push_back(&tt);
   }
+
+  auto checkTeamMembers = [&](const oTeam &src, oTeam &dst) {
+    int nt = std::min(src.getNumRunners(), dst.getNumRunners());
+    for (int i = 0; i < nt; i++) {
+      pRunner rs = src.getRunner(i);
+      pRunner rd = nullptr;
+      if (rs) {
+        auto  rdit = runnerSrcId2Dst.find(rs->getId());
+        if (rdit != runnerSrcId2Dst.end())
+          rd = ce.getRunner(rdit->second, rs->getMultiIndex());  
+      }
+      
+      dst.setRunner(i, rd, false, false);
+    }
+  };
+
+  auto classMap = getClassTransferMap(ce);
 
   calculateTeamResults(set<int>(), ResultType::TotalResult);
   // Lookup by id
@@ -1242,6 +1284,7 @@ void oEvent::transferResult(oEvent &ce,
       processed.insert(it->Id, 1);
       used.insert(t->Id, 1);
       it->setInputData(*t);
+      checkTeamMembers(*t, *it);
       //checkTargetClass(it, r, ce.Classes, targetVacant, changedClass);
     }
   }
@@ -1250,13 +1293,13 @@ void oEvent::transferResult(oEvent &ce,
 
   // Store remaining runners
   vector<pTeam> remainingTeams;
-  for (oTeamList::iterator it2 = Teams.begin(); it2 != Teams.end(); ++it2) {
-    if (it2->skip() || used.lookup(it2->Id, v))
+  for (auto &rt : Teams) {
+    if (rt.skip() || used.lookup(rt.Id, v))
       continue;
-    if (it2->isVacant())
+    if (rt.isVacant())
       continue; // Ignore vacancies on source side
 
-    remainingTeams.push_back(&*it2);
+    remainingTeams.push_back(&rt);
   }
 
   if (processed.size() < int(targetTeams.size()) && !remainingTeams.empty()) {
@@ -1316,12 +1359,56 @@ void oEvent::transferResult(oEvent &ce,
           remainingTeams[winnerIx] = 0;
 
           used.insert(winner->Id, 1);
+          checkTeamMembers(*winner, *it);
           it->setInputData(*winner);
           //checkTargetClass(it, winner, ce.Classes, targetVacant, changedClass);
         }
       }
     }
   }
+
+  for (size_t k = 0; k < remainingTeams.size(); k++) {
+    pTeam src = remainingTeams[k];
+    if (!src || used.lookup(src->Id, v))
+      continue;
+
+    auto dstClassId = classMap.find(src->getClassId(false));
+    if (dstClassId == classMap.end())
+      continue;
+
+    pClass dstClass = ce.getClass(dstClassId->second);
+    if (dstClass && compareClassName(dstClass->getName(), src->getClass(false))) {
+      if ((!src->hasFlag(oAbstractRunner::FlagTransferSpecified) && allowNewEntries.count(src->getClassId(false)))
+          || src->hasFlag(oAbstractRunner::FlagTransferNew)) {
+        if (src->getClubId() > 0)
+          ce.getClubCreate(src->getClubId(), src->getClub());
+
+        pTeam dst = ce.addTeam(src->sName, src->getClubId(), dstClassId->second);
+
+        dst->cloneData(*src);
+        checkTeamMembers(*src, *dst);
+
+        dst->setInputData(*src);
+        newEntries.push_back(dst);
+      }
+      else if (transferAllNoCompete) {
+        if (src->getClubId() > 0)
+          ce.getClubCreate(src->getClubId(), src->getClub());
+
+        pTeam dst = ce.addTeam(src->sName, src->getClubId(), dstClassId->second);
+
+        dst->cloneData(*src);
+        checkTeamMembers(*src, *dst);
+
+        dst->setInputData(*src);
+        dst->setStatus(StatusNotCompeting, true, ChangeType::Update);
+        notTransfered.push_back(dst);
+      }
+      else
+        notTransfered.push_back(src);
+    }
+  }
+
   /*
   // Transfer vacancies
   for (size_t k = 0; k < remainingRunners.size(); k++) {

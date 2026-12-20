@@ -58,7 +58,7 @@
 
 constexpr bool addTestPort = false;
 void tabForceSync(gdioutput& gdi, pEvent oe);
-wstring getHiredCardDefault();
+wstring getHiredCardDefault(bool forSave);
 
 
 TabCard::TabCard(oEvent* poe) :TabBase(poe), activeSIC(ConvertedTimeStatus::Unknown) {
@@ -1958,7 +1958,7 @@ void TabCard::writeDefaultHiredCards() {
   csvparser csv;
   try {
     oe->synchronizeList(oListId::oLPunchId);
-    wstring def = getHiredCardDefault();
+    wstring def = getHiredCardDefault(true);
     auto hc = oe->getHiredCards();
     csvparser csv;
     csv.openOutput(def);
@@ -3904,7 +3904,14 @@ void TabCard::generateEntryLine(gdioutput& gdi, pRunner r) {
     gdi.setCX(gdi.getCX() + gdi.scaleLength(20));
     gdi.dropLine(0.2);
   }
+  else if (!shownDirectEntryHint) {
+    shownDirectEntryHint = true;
+    gdi.addInfoBox("extrafields",
+                   L"hint:extradirectentrydata",
+                   L"Direktanmälan", BoxStyle::Hint, 10000);
 
+
+  }
   gdi.addCheckbox("RentCard", "Hyrbricka", SportIdentCB, storedInfo.rentState);
   gdi.addCheckbox("NoTiming", "Utan tidtagning", nullptr, false);
 
@@ -4765,6 +4772,7 @@ void TabCard::clearCompetitionData() {
   warnedClassOutOfMaps.clear();
 
   lockedFunction = false;
+  shownDirectEntryHint = false;
 
   if (mode == SIMode::ModeCardData)
     mode = SIMode::ModeReadOut;

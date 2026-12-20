@@ -148,8 +148,12 @@ void oTeam::set(const xmlobject &xo)
   }
 }
 
-string oTeam::getRunners() const
-{
+void oTeam::cloneData(const oTeam &t) {
+  size_t s = sizeof(oData);
+  memcpy(oData, t.oData, s); 
+}
+
+string oTeam::getRunners() const {
   string str="";
   char bf[16];
   unsigned m=0;
@@ -2036,7 +2040,11 @@ wstring oTeam::getEntryDate(bool dummy) const {
   return dci.getDate("EntryDate");
 }
 
-unsigned static nRunnerMaxStored = -1;
+namespace {
+  unsigned nRunnerMaxStored = -1;
+  int nStageMaxStored = -1;
+  map<int, pair<wstring, FeeType>> extraFeeNamesTable;
+}
 
 const shared_ptr<Table> &oTeam::getTable(oEvent *oe) {
   vector<pClass> cls;
@@ -2046,9 +2054,24 @@ const shared_ptr<Table> &oTeam::getTable(oEvent *oe) {
     nRunnerMax = max(nRunnerMax, cls[k]->getNumStages());
   }
 
-  bool forceUpdate = nRunnerMax != nRunnerMaxStored;
+  int sn = oe->getStageNumber();
+  vector<pTeam> teams;
+  oe->getTeams(0, teams, false);
+
+  for (pTeam t : teams) {
+    const wstring &raw = t->getDCI().getString("InputResult");
+    int ns = (int)count(raw.begin(), raw.end(), ';');
+    sn = max(sn, (ns + 1) / 3);
+  }
+  sn = min(10, sn);
+
+
+  auto efn = oe->getExtraFeeNames();
+  bool forceUpdate = nRunnerMax != nRunnerMaxStored || sn != nStageMaxStored || efn != extraFeeNamesTable;
 
   if (forceUpdate || !oe->hasTable("team")) {
+    nStageMaxStored = sn;
+    extraFeeNamesTable = std::move(efn);
 
     auto table = make_shared<Table>(oe, 20, L"Lag(flera)", "teams");
 
@@ -2075,6 +2098,21 @@ const shared_ptr<Table> &oTeam::getTable(oEvent *oe) {
     nRunnerMaxStored = nRunnerMax;
 
     oe->oTeamData->buildTableCol(table.get());
+
+    for (auto &[id, name] : extraFeeNamesTable) {
+      table->addColumn(name.first, 70, true, true);
+      wstring shn = L" (" + name.first.substr(0, 2) + L".)";
+      table->addColumn(lang.tl("Betalat") + shn, 70, true, true);
+    }
+
+
+    for (unsigned k = 1; k < nStageMaxStored; k++) {
+      table->addColumn(lang.tl("Tid E[stageno]") + itow(k), 70, false, true);
+      table->addColumn(lang.tl("Status E[stageno]") + itow(k), 70, false, true);
+      table->addColumn(lang.tl("Poäng E[stageno]") + itow(k), 70, true);
+      table->addColumn(lang.tl("Plac. E[stageno]") + itow(k), 70, true);
+    }
+
     table->addColumn("Tid in", 70, false, true);
     table->addColumn("Status in", 70, false, true);
     table->addColumn("Poäng in", 70, true);
@@ -2152,6 +2190,14 @@ void oTeam::addTableRow(Table &table) const {
 
   row = oe->oTeamData->fillTableCol(it, table, true);
 
+  if (!extraFeeNamesTable.empty()) {
+    addExtraFee(row, table, extraFeeNamesTable);
+  }
+
+  if (nStageMaxStored > 1) {
+    addInputResult(row, table, nStageMaxStored);
+  }
+
   table.set(row++, it, TID_INPUTTIME, getInputTimeS(true), true);
   table.set(row++, it, TID_INPUTSTATUS, getInputStatusS(), true, cellSelection);
   table.set(row++, it, TID_INPUTPOINTS, oe->formatScore(inputPoints), true);
@@ -2163,7 +2209,11 @@ pair<int, bool> oTeam::inputData(int id, const wstring &input,
   int s,t;
   synchronize(false);
 
-  if (id>1000) {
+  if (id >= 10200 && id < 10600) {
+    storeInputResult(id, input, inputId, output);
+    return make_pair(0, false);
+  }
+  else if (id>1000) {
     const wstring &preBib = getDCI().getString("Bib");
     auto res = oe->oTeamData->inputData(this, id, input,
                                     inputId, output, noUpdate);
@@ -2181,6 +2231,10 @@ pair<int, bool> oTeam::inputData(int id, const wstring &input,
 
     evaluate(oBase::ChangeType::Update);
     return res;
+  }
+  else if (id >= 600 && id < 700) {
+    storeFee(id, input, output, extraFeeNamesTable);
+    return make_pair(0, false);
   }
   else if (id >= 100) {
 

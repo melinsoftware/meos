@@ -26,8 +26,6 @@
 #include "infoserver.h"
 #include "xmlparser.h"
 #include "oEvent.h"
-#include "download.h"
-#include "progress.h"
 #include "meosException.h"
 #include "gdioutput.h"
 

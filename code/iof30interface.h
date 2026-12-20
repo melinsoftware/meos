@@ -26,12 +26,14 @@
 #include <vector>
 #include <tuple>
 #include <unordered_map>
+#include "feetypes.h"
 
-class oEvent;
 class xmlobject;
 typedef vector<xmlobject> xmlList;
 class xmlparser;
 class gdioutput;
+
+class oEvent;
 class oRunner;
 class oClub;
 class oTeam;
@@ -103,9 +105,12 @@ class IOF30Interface {
   };
 
   struct FeeInfo {
-    double fee;
-    double taxable;
-    double percentage; // Eventor / OLA stupidity
+    int id = 0;
+    wstring name;
+    double fee = 0.0;
+    double taxable = 0.0;
+    double percentage = 0.0; // Eventor / OLA stupidity
+    double paid = 0.0;
 
     wstring currency;
 
@@ -129,10 +134,13 @@ class IOF30Interface {
       return true;
     }
 
-    void add(FeeInfo &fi);
+    void combine(FeeInfo &fi);
+    void convertPercentage(FeeInfo &fi); 
+    void adjustTimePeriod(FeeInfo &fi) const;
+    bool isPercentage() const { return percentage > 0; }
 
     wstring getDateKey() const {return fromTime + L" - " + toTime;}
-    FeeInfo() : fee(0), taxable(0), percentage(0) {}
+    FeeInfo() = default;
 
     const bool operator<(const FeeInfo &fi) const {
       return fee < fi.fee || (fee == fi.fee && taxable < fi.taxable);
@@ -175,6 +183,7 @@ class IOF30Interface {
   bool includeMeOSId = false;
 
   int baseCardFee = 113133;
+  map<int, pair<wstring, FeeType>> extraFeeNames;
 
   void readEvent(gdioutput &gdi, const xmlobject &xo,
                  map<int, vector<LegInfo> > &teamClassConfig);
@@ -219,18 +228,21 @@ class IOF30Interface {
   wstring getCurrentTime() const;
   wstring formatRelTime(int rt);
 
+  void readFeesAndServices(const xmlobject &xo, oAbstractRunner &tr, pRunner r);
+
   static void getNationality(const xmlobject &xCountry, oDataInterface &di);
 
   static void getAmount(const xmlobject &xAmount, double &amount, wstring &currency);
-  static void getAssignedFee(const xmlobject &xFee, double &fee, double &paid, double &taxable, double &percentage, wstring &currency);
+  static void getAssignedFee(const xmlobject &xFee, FeeInfo &fee);
   static void getFee(const xmlobject &xFee, FeeInfo &fee);
-  static void getFeeAmounts(const xmlobject &xFee, double &fee, double &taxable, double &percentage, wstring &currency);
+  static void getFeeAmounts(const xmlobject &xFee, FeeInfo &fee);
 
   void writeFees(xmlparser &xml, const oRunner &r) const;
 
   void writeAmount(xmlparser &xml, const char *tag, int amount) const;
   void writeAssignedFee(xmlparser &xml, const oAbstractRunner &tr, int paidForCard) const;
   void writeRentalCardService(xmlparser &xml, int cardFee, bool paid) const;
+  void writeServiceFees(xmlparser &xml, const oAbstractRunner &tr) const;
 
   void writeTeamForkings(xmlparser& xml) const;
   void writeTeamForking(xmlparser& xml, const oTeam& t) const;

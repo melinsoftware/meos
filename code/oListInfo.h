@@ -145,6 +145,7 @@ enum EPostType {
   lRunnerNationality,
   lRunnerPhone,
   lRunnerFee,
+  lRunnerTotalFee,
   lRunnerExpectedFee,
   lRunnerPaid,
   lRunnerPayMethod,

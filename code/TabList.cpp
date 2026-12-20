@@ -206,7 +206,7 @@ void TabList::generateList(gdioutput& gdi, bool forceUpdate) {
   else {
     gdi.clearPage(false);
     if (currentList.getParam().filterMaxPer > 0 && !ownWindow && !gdi.isFullScreen()) {
-      gdi.addInfoBox("infofilter", L"Visar de X bästa#" + itow(currentList.getParam().filterMaxPer), L"", BoxStyle::Header, 6000, 0);
+      gdi.addInfoBox("infofilter", L"Visar de X bästa#" + itow(currentList.getParam().filterMaxPer), L"", BoxStyle::Hint, 6000, 0);
     }
   }
   gdi.setRestorePoint("GeneralList");
@@ -2194,17 +2194,11 @@ void TabList::handleHTMLSettings(gdioutput &gdi, BaseInfo &info, GuiEventType ty
 
           if (!gdi.ask(L"Vill du ersätta den redan installerade mallen X (Y)#" + gdioutput::widen(info.tag) + L"#" + lang.tl(info.name)))
             return;
-          fn = info.file;
-          wchar_t path[MAX_PATH];
-          getUserFile(path, L"");
-          size_t cl = std::min(wcslen(path), fn.length());
-
+          fn = info.file;         
         }
         else {
-          wchar_t path[MAX_PATH];
           fn = gdioutput::widen(tmpl->tag) + L"-"  + getLocalDate() + L".meostmpl";
-          getUserFile(path, fn.c_str());
-          fn = path;
+          fn = getUserFile(fn, Location::New);
         }
 
         if (!CopyFile(fileName.c_str(), fn.c_str(), false)) {

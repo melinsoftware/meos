@@ -5455,10 +5455,19 @@ void TabClass::defineForking(gdioutput &gdi, bool clearSettings) {
   int ty = gdi.getCY();
 
   gdi.dropLine(2);
-  gdi.pushY();
-
+  
   courseFilter = L"";
+  gdi.fillRight();
+  gdi.pushX();
   gdi.addInput("CourseFilter", courseFilter, 16, MultiCB, L"Filtrera:");
+  gdi.fillDown();
+  gdi.dropLine(1.2);
+  int ix = gdi.getCX();
+  int iy = gdi.getCY();
+  gdi.dropLine(1.5);
+
+  gdi.pushY();
+  gdi.popX();
   gdi.addListBox("AllCourses", 180, 300, 0, L"Banor:", L"", true);
   oe->fillCourses(gdi, "AllCourses", {}, true);
   int bxp = gdi.getCX();
@@ -5467,12 +5476,14 @@ void TabClass::defineForking(gdioutput &gdi, bool clearSettings) {
 
   gdi.newColumn();
   gdi.popY();
+
   gdi.addListBox("AllStages", 180, 300, MultiCB, L"Legs:", L"", true);
   int ns = pc->getNumStages();
 
   gdi.newColumn();
   gdi.fillDown();
   gdi.popY();
+  gdi.dropLine();
   gdi.addButton("AssignCourses", "Assign selected courses to selected legs", MultiCB);
   gdi.disableInput("AssignCourses");
 
@@ -5511,6 +5522,13 @@ void TabClass::defineForking(gdioutput &gdi, bool clearSettings) {
   gdi.setCX(bxp);
   gdi.addString("", 10, "help:assignforking");
   gdi.addString("", ty, tx, boldLarge, L"Assign courses and apply forking to X#" + pc->getName());
+
+
+  gdi.setCX(ix);
+  gdi.setCY(iy);
+
+  gdi.addString("", 0, "info:filtercourse");
+
 
   if (!clearSettings)
     gdi.sendCtrlMessage("AssignCourses");

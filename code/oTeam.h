@@ -305,6 +305,7 @@ public:
 
   bool isTeam() const final { return true; }
 
+  void cloneData(const oTeam &t);
 
   oTeam(oEvent *poe, int id);
   oTeam(oEvent *poe);

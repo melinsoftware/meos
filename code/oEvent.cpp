@@ -67,7 +67,7 @@
 extern Image image;
 
 //Version of database
-int oEvent::dbVersion = 101;
+int oEvent::dbVersion = 102;
 
 oEvent::oEvent(gdioutput &gdi) : oBase(nullptr), gdibase(gdi) {
   readOnly = false;
@@ -82,14 +82,9 @@ oEvent::oEvent(gdioutput &gdi) : oBase(nullptr), gdibase(gdi) {
 
   initProperties();
 
-#ifndef MEOSDB
   listContainer = new MetaListContainer(this);
-#else
-  throw std::exception();
-#endif
-
   tCurrencyFactor = 1;
-  tCurrencySymbol = L"kr";
+  tCurrencySymbol = L" kr";
   tCurrencySeparator = L",";
   tCurrencyPreSymbol = false;
 
@@ -208,7 +203,8 @@ oEvent::oEvent(gdioutput &gdi) : oBase(nullptr), gdibase(gdi) {
   oEventData->addVariableString("ControlMap", "Kontrollmappning");
   oEventData->addVariableInt("OldCards", oDataContainer::oIS8U, "Brickversionsvarning");
   oEventData->addVariableString("Timing", 16, "Timingsystem");
-
+  oEventData->addVariableString("ExtraFeeTypes", "Extra fee types");
+  
   oEventData->initData(this, dataSize);
 
   oClubData=new oDataContainer(oClub::dataSize);
@@ -283,6 +279,7 @@ oEvent::oEvent(gdioutput &gdi) : oBase(nullptr), gdibase(gdi) {
   oRunnerData->addVariableInt("DataB", oDataContainer::oIS32, "RunnerDataB");
   oRunnerData->addVariableString("TextA", 40, "RunnerTextA");
   oRunnerData->addVariableString("Annotation", "Kommentarer", make_shared<AnnotationFormatter>());
+  oRunnerData->addVariableString("ExtraFee", "Extra fee", make_shared<DataHider>());
 
   oControlData=new oDataContainer(oControl::dataSize);
   oControlData->addVariableInt("TimeAdjust", oDataContainer::oISTimeAdjust, "Tidsjustering");
@@ -403,12 +400,13 @@ oEvent::oEvent(gdioutput &gdi) : oBase(nullptr), gdibase(gdi) {
   oTeamData->addVariableInt("DataB", oDataContainer::oIS32, "TeamDataB");
   oTeamData->addVariableString("TextA", 40, "TeamTextA");
   oTeamData->addVariableString("Annotation", "Kommentarer", make_shared<AnnotationFormatter>());
+  oTeamData->addVariableString("ExtraFee", "Extra fee", make_shared<DataHider>());
 
   generalResults.push_back(GeneralResultCtr("atcontrol", L"Result at a control", make_shared<ResultAtControl>()));
   generalResults.push_back(GeneralResultCtr("totatcontrol", L"Total/team result at a control", make_shared<TotalResultAtControl>()));
 
   currentClientCS = 0;
-  memset(CurrentFile, 0, sizeof(CurrentFile));
+  currentFile.clear();
 }
 
 oEvent::~oEvent() {
@@ -620,8 +618,7 @@ DirectSocket &oEvent::getDirectSocket() {
   return *directSocket;
 }
 
-bool oEvent::writeControls(xmlparser &xml)
-{
+bool oEvent::writeControls(xmlparser &xml) {
   oControlList::iterator it;
 
   xml.startTag("ControlList");
@@ -662,8 +659,7 @@ bool oEvent::writeClasses(xmlparser &xml)
   return true;
 }
 
-bool oEvent::writeClubs(xmlparser &xml)
-{
+bool oEvent::writeClubs(xmlparser &xml) {
   oClubList::iterator it;
 
   xml.startTag("ClubList");
@@ -676,8 +672,7 @@ bool oEvent::writeClubs(xmlparser &xml)
   return true;
 }
 
-bool oEvent::writeRunners(xmlparser &xml, ProgressWindow &pw)
-{
+bool oEvent::writeRunners(xmlparser &xml, ProgressWindow &pw) {
   oRunnerList::iterator it;
 
   xml.startTag("RunnerList");
@@ -727,7 +722,6 @@ bool oEvent::writeCards(xmlparser &xml)
 }
 
 void oEvent::duplicate(const wstring &annotationIn, bool keepTags) {
-  wchar_t file[260];
   wchar_t filename[64];
   wchar_t nameid[64];
 
@@ -737,7 +731,7 @@ void oEvent::duplicate(const wstring &annotationIn, bool keepTags) {
   swprintf_s(filename, 64, L"meos_%d%02d%02d_%02d%02d%02d_%X.meos",
     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
 
-  getUserFile(file, filename);
+  auto file = getUserFile(filename, Location::New);
 
   _wsplitpath_s(filename, NULL, 0, NULL,0, nameid, 64, NULL, 0);
   int i=0;
@@ -749,13 +743,13 @@ void oEvent::duplicate(const wstring &annotationIn, bool keepTags) {
     i++;
   }
 
-  wchar_t oldFile[260];
+  wstring oldFile;
   wstring oldId;
-  wcscpy_s(oldFile, CurrentFile);
+  oldFile = currentFile;
   oldId = currentNameId;
   wstring oldAnno = getAnnotation();
 
-  wcscpy_s(CurrentFile, file);
+  currentFile = file;
   if (!keepTags)
     currentNameId = nameid;
 
@@ -779,7 +773,7 @@ void oEvent::duplicate(const wstring &annotationIn, bool keepTags) {
   catch(...) {
     getDI().setString("MergeTag", oldTag);
     // Restore in case of error
-    wcscpy_s(CurrentFile, oldFile);
+    currentFile = oldFile;
     currentNameId = oldId;
     setAnnotation(oldAnno);
     synchronize(true);
@@ -787,7 +781,7 @@ void oEvent::duplicate(const wstring &annotationIn, bool keepTags) {
   }
 
   // Restore
-  wcscpy_s(CurrentFile, oldFile);
+  currentFile = oldFile;
   currentNameId = oldId;
   setAnnotation(oldAnno);
   getDI().setString("MergeTag", oldTag);
@@ -801,11 +795,11 @@ bool oEvent::save()
 
   autoSynchronizeLists(true);
 
-  if (!CurrentFile[0])
+  if (currentFile.empty())
     throw std::exception("Felaktigt filnamn");
 
   int f=0;
-  _wsopen_s(&f, CurrentFile, _O_RDONLY, _SH_DENYNO, _S_IWRITE);
+  _wsopen_s(&f, currentFile.c_str(), _O_RDONLY, _SH_DENYNO, _S_IWRITE);
 
   wchar_t fn1[260];
   wchar_t fn2[260];
@@ -821,7 +815,7 @@ bool oEvent::save()
     int toDelete = maxBackup;
 
     for(int k = 0; k <= maxBackup; k++) {
-      swprintf_s(fn1, MAX_PATH, L"%s.bu%d", CurrentFile, k);
+      swprintf_s(fn1, MAX_PATH, L"%s.bu%d", currentFile.c_str(), k);
       struct _stat st;
       int ret = _wstat(fn1, &st);
       if (ret==0) {
@@ -846,12 +840,12 @@ bool oEvent::save()
       }
     }
 
-    swprintf_s(fn1, MAX_PATH, L"%s.bu%d", CurrentFile, toDelete);
+    swprintf_s(fn1, MAX_PATH, L"%s.bu%d", currentFile.c_str(), toDelete);
     ::_wremove(fn1);
 
     for(int k=toDelete;k>0;k--) {
-      swprintf_s(fn1, MAX_PATH, L"%s.bu%d", CurrentFile, k-1);
-      swprintf_s(fn2, MAX_PATH, L"%s.bu%d", CurrentFile, k);
+      swprintf_s(fn1, MAX_PATH, L"%s.bu%d", currentFile.c_str(), k - 1);
+      swprintf_s(fn2, MAX_PATH, L"%s.bu%d", currentFile.c_str(), k);
       _wrename(fn1, fn2);
     }
 
@@ -860,20 +854,20 @@ bool oEvent::save()
   }
   bool res;
   if (finalRenameTarget.empty()) {
-    res = save(CurrentFile, true, true);
+    res = save(currentFile, true, true);
     if (!(hasDBConnection() || hasPendingDBConnection))
-      openFileLock->lockFile(CurrentFile);
+      openFileLock->lockFile(currentFile);
   }
   else {
-    wstring tmpName = wstring(CurrentFile) + L".~tmp";
+    wstring tmpName = currentFile + L".~tmp";
     res = save(tmpName, true, true);
     if (res) {
       openFileLock->unlockFile();
-      _wrename(CurrentFile, finalRenameTarget.c_str());
-      _wrename(tmpName.c_str(), CurrentFile);
+      _wrename(currentFile.c_str(), finalRenameTarget.c_str());
+      _wrename(tmpName.c_str(), currentFile.c_str());
   
       if (!(hasDBConnection() || hasPendingDBConnection))
-        openFileLock->lockFile(CurrentFile);
+        openFileLock->lockFile(currentFile);
     }
   }
 
@@ -1032,13 +1026,13 @@ wstring oEvent::getNameId(int id) const {
 
   list<CompetitionInfo>::const_iterator it;
   for (it=cinfo.begin(); it!=cinfo.end(); ++it) {
-    if (it->Server.empty()) {
+    if (it->server.empty()) {
       if (id == it->Id)
-        return it->NameId;
+        return it->nameId;
     }
-    else if (!it->Server.empty()) {
+    else if (!it->server.empty()) {
       if (id == (10000000+it->Id)) {
-        return it->NameId;
+        return it->nameId;
       }
     }
   }
@@ -1048,7 +1042,7 @@ wstring oEvent::getNameId(int id) const {
 int oEvent::getIdFromNameId(const wstring& nameId) const {
   
   for (auto &ci : cinfo) {
-    if (ci.NameId == nameId)
+    if (ci.nameId == nameId)
       return ci.Id;
   }
   return -1;
@@ -1058,11 +1052,11 @@ const wstring &oEvent::getFileNameFromId(int id) const {
 
   list<CompetitionInfo>::const_iterator it;
   for (it=cinfo.begin(); it!=cinfo.end(); ++it) {
-    if (it->Server.empty()) {
+    if (it->server.empty()) {
       if (id == it->Id)
-        return it->FullPath;
+        return it->fullPath;
     }
-    else if (!it->Server.empty()) {
+    else if (!it->server.empty()) {
       if (id == (10000000+it->Id)) {
         return _EmptyWString;
       }
@@ -1072,22 +1066,19 @@ const wstring &oEvent::getFileNameFromId(int id) const {
 }
 
 
-bool oEvent::open(int id)
-{
-  list<CompetitionInfo>::iterator it;
-
-  for (it=cinfo.begin(); it!=cinfo.end(); ++it) {
-    if (it->Server.empty()) {
+bool oEvent::open(int id) {
+  for (auto it=cinfo.begin(); it!=cinfo.end(); ++it) {
+    if (it->server.empty()) {
       if (id == it->Id) {
         CompetitionInfo ci=*it; //Take copy
-        if (open(ci.FullPath.c_str(), false, false, false)) {
+        if (open(ci.fullPath, false, false, false)) {
           supportSubSeconds(supportSubSeconds());
           return true;
         }
         return false;
       }
     }
-    else if (!it->Server.empty()) {
+    else if (!it->server.empty()) {
       if (id == (10000000+it->Id)) {
         CompetitionInfo ci=*it; //Take copy
         if (readSynchronize(ci)) {
@@ -1127,16 +1118,15 @@ namespace {
     SYSTEMTIME st;
     GetLocalTime(&st);
 
-    wchar_t file[260];
     wchar_t filename[64];
     swprintf_s(filename, 64, L"meos_%d%02d%02d_%02d%02d%02d_%X.meos",
                st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
 
     //strcpy_s(CurrentNameId, filename);
-    getUserFile(file, filename);
+    auto file = getUserFile(filename, Location::New);
 
     wchar_t CurrentNameId[64];
-    _wsplitpath_s(file, NULL, 0, NULL, 0, CurrentNameId, 64, NULL, 0);
+    _wsplitpath_s(file.c_str(), NULL, 0, NULL, 0, CurrentNameId, 64, NULL, 0);
     int i = 0;
     while (CurrentNameId[i]) {
       if (CurrentNameId[i] == '.') {
@@ -1191,10 +1181,10 @@ bool oEvent::open(const wstring &file, bool doImport, bool forMerge, bool forceN
   newCompetition(L"-");
   auto newNameId = currentNameId;
   if (!doImport) {
-    wcscpy_s(CurrentFile, MAX_PATH, file.c_str()); //Keep new file name, if imported
+    currentFile = file; //Keep new file name, if imported
 
     wchar_t CurrentNameId[64];
-    _wsplitpath_s(CurrentFile, NULL, 0, NULL,0, CurrentNameId, 64, NULL, 0);
+    _wsplitpath_s(currentFile.c_str(), NULL, 0, NULL, 0, CurrentNameId, 64, NULL, 0);
     int i=0;
     while (CurrentNameId[i]) {
       if (CurrentNameId[i]=='.') {
@@ -1214,8 +1204,8 @@ bool oEvent::open(const wstring &file, bool doImport, bool forMerge, bool forceN
   }
   else if (doImport && !oe->gdiBase().isTest()) {
     for (auto &cmp : cinfo) {
-      if (cmp.NameId == currentNameId) {
-        if (!gdibase.ask(L"ask:importcopy#" + cmp.Name + L", " + cmp.Date)) {
+      if (cmp.nameId == currentNameId) {
+        if (!gdibase.ask(L"ask:importcopy#" + cmp.name + L", " + cmp.date)) {
           wstring fn;
           getNewFileName(fn, currentNameId);
         }
@@ -1290,8 +1280,8 @@ void oEvent::clearData(bool runnerTeam, bool courses) {
 
 void oEvent::restoreBackup()
 {
-  wstring cfile = wstring(CurrentFile) + L".meos";
-  wcscpy_s(CurrentFile, cfile.c_str());
+  wstring cfile = currentFile + L".meos";
+  currentFile = cfile;
 }
 
 bool oEvent::open(const xmlparser &xml, const wstring &fileArg) {
@@ -1633,12 +1623,13 @@ bool oEvent::open(const xmlparser &xml, const wstring &fileArg) {
 }
 
 bool oEvent::openRunnerDatabase(const wstring &filename, bool fromDB) {
-  auto file = getUserFile(filename);
+  auto fileN = getUserFile(filename, Location::New);
+  auto fileO = getUserFile(filename, Location::Old);
 
-  wstring fclub = file + L".clubs";
-  wstring fwclub = file + L".wclubs";
-  wstring frunner = file + L".persons";
-  wstring fwrunner = file + L".wpersons";
+  wstring fclub = fileO + L".wclubs";
+  wstring fwclub = fileN + L".wclubs";
+  wstring frunner = fileO + L".wpersons";
+  wstring fwrunner = fileN + L".wpersons";
 
   try {
     if ((fileExists(fwclub) || fileExists(fclub)) && (fileExists(frunner) || fileExists(fwrunner)) ) {
@@ -1735,7 +1726,7 @@ pRunner oEvent::dbLookUpByName(const wstring &name, int clubId, int classId, int
 }
 
 bool oEvent::saveRunnerDatabase(const wstring &filename, bool onlyLocal) {
-  auto file = getUserFile(filename);
+  auto file = getUserFile(filename, Location::New);
   wstring fclub = file + L".wclubs";
   wstring frunner = file + L".wpersons";
 
@@ -1770,8 +1761,7 @@ void oEvent::updateRunnerDatabase()
       if (listContainer->isExternal(k)) {
         MetaList& ml = listContainer->getList(k);
         wstring uid = gdibase.widen(ml.getUniqueId()) + L".meoslist";
-        wchar_t file[260];
-        getUserFile(file, uid.c_str());
+        auto file = getUserFile(uid, Location::New);
         if (!fileExists(file)) {
           ml.save(file, this);
         }
@@ -1782,8 +1772,7 @@ void oEvent::updateRunnerDatabase()
 
     for (size_t k = 0; k < freeMod.size(); k++) {
       wstring uid = gdibase.widen(freeMod[k].first) + L".rules";
-      wchar_t file[260];
-      getUserFile(file, uid.c_str());
+      auto file = getUserFile(uid, Location::New);
       if (!fileExists(file)) {
         freeMod[k].second->save(file);
       }
@@ -3610,8 +3599,8 @@ void oEvent::generateInForestList(gdioutput& gdi, GUICALLBACK cb, GUICALLBACK cb
 
 void oEvent::generateMinuteStartlist(gdioutput &gdi) {
   sortRunners(SortByStartTime);
-  gdi.addInfoBox("MinuteSL", L"Minutstartlistan är uppdelad efter start och startblock, som anges per klass",
-                 L"Minutstartlista", BoxStyle::Header, 20000);
+  gdi.addInfoBox("MinuteSL", L"Minutstartlistan är uppdelad efter start och startblock som kan definieras för varje klass",
+                 L"Minutstartlista", BoxStyle::Hint, 20000);
   int dx[4]={0, gdi.scaleLength(70), gdi.scaleLength(340), gdi.scaleLength(510)};
   int y=gdi.getCY();
   int x=gdi.getCX();
@@ -3822,120 +3811,85 @@ void oEvent::clearListedCmp()
   cinfo.clear();
 }
 
-bool oEvent::enumerateCompetitions(const wchar_t *file, const wchar_t *filetype)
-{
-  WIN32_FIND_DATA fd;
+bool oEvent::enumerateCompetitions() {
+  const wstring path1 = getUserFile(L"", Location::New);
+  const wstring path2 = getUserFile(L"", Location::Old);
 
-  wchar_t dir[MAX_PATH];
-  wchar_t FullPath[MAX_PATH];
+  auto res = expandDirectory(path1, L"*.meos");
+  auto res2 = expandDirectory(path2, L"*.meos");
 
-  wcscpy_s(dir, MAX_PATH, file);
+  set<wstring> uni;
+  for (auto &r : res)
+    uni.insert(r.filename);
 
-  if (dir[wcslen(file)-1]!='\\')
-    wcscat_s(dir, MAX_PATH, L"\\");
-
-  wcscpy_s(FullPath, MAX_PATH, dir);
-
-  wcscat_s(dir, MAX_PATH, filetype);
-
-  HANDLE h=FindFirstFile(dir, &fd);
-
-  if (h==INVALID_HANDLE_VALUE)
-    return false;
-
-  bool more=true;
-  int id=1;
-  cinfo.clear();
-
-  while (more) {
-    if (fd.cFileName[0]!='.') //Avoid .. and .
-    {
-      wchar_t FullPathFile[MAX_PATH];
-      wcscpy_s(FullPathFile, MAX_PATH, FullPath);
-      wcscat_s(FullPathFile, MAX_PATH, fd.cFileName);
-
-      CompetitionInfo ci;
-
-      ci.FullPath=FullPathFile;
-      ci.Name=L"";
-      ci.Date=L"2007-01-01";
-      ci.Id=id++;
-
-      SYSTEMTIME st;
-      FileTimeToSystemTime(&fd.ftLastWriteTime, &st);
-      ci.Modified=convertSystemTimeN(st);
-      xmlparser xp;
-
-      try {
-        xp.read(FullPathFile, 30);
-
-        const xmlobject date=xp.getObject("Date");
-
-        if (date) ci.Date=date.getWStr();
-
-        const xmlobject name=xp.getObject("Name");
-
-        if (name) {
-          ci.Name = name.getWStr();
-          if (ci.Name.size() > 1 && ci.Name.at(0) == '%') {
-            ci.Name = lang.tl(ci.Name.substr(1));
-          }
-        }
-        const xmlobject annotation=xp.getObject("Annotation");
-
-        if (annotation)
-          ci.Annotation=annotation.getWStr();
-
-        const xmlobject nameid = xp.getObject("NameId");
-        if (nameid)
-          ci.NameId = nameid.getWStr();
-
-        auto oData = xp.getObject("oData");
-        if (oData) {
-          auto preEvent = oData.getObject("PreEvent");
-          if (preEvent)
-            ci.preEvent = preEvent.getWStr();
-
-          auto postEvent = oData.getObject("PostEvent");
-          if (postEvent)
-            ci.postEvent = postEvent.getWStr();
-
-          auto importStamp = oData.getObject("ImportStamp");
-          if (importStamp)
-            ci.importTimeStamp = importStamp.getWStr();
-        }
-        cinfo.push_front(ci);
-      }
-      catch (std::exception &) {
-        // XXX Do what??
-      }
-    }
-    more=FindNextFile(h, &fd)!=0;
+  // Fill in files from old location
+  for (auto &r : res2) {
+    if (uni.insert(r.filename).second)
+      res.push_back(r);
   }
 
-  FindClose(h);
+  int id = 1;
+  cinfo.clear();
+
+  for (auto &f : res) {
+    cinfo.emplace_front();
+    CompetitionInfo &ci = cinfo.front();
+
+    ci.fullPath = f.path;
+    ci.name = L"";
+    ci.date = L"2007-01-01";
+    ci.Id = id++;
+
+    ci.modified = f.modified;
+    xmlparser xp;
+
+    try {
+      xp.read(f.path, 30);
+
+      const xmlobject date = xp.getObject("Date");
+
+      if (date) ci.date = date.getWStr();
+
+      const xmlobject name = xp.getObject("Name");
+      if (name) 
+        ci.name = name.getWStr();
+      
+      const xmlobject annotation = xp.getObject("Annotation");
+
+      if (annotation)
+        ci.annotation = annotation.getWStr();
+
+      const xmlobject nameid = xp.getObject("NameId");
+      if (nameid)
+        ci.nameId = nameid.getWStr();
+
+      auto oData = xp.getObject("oData");
+      if (oData) {
+        auto preEvent = oData.getObject("PreEvent");
+        if (preEvent)
+          ci.preEvent = preEvent.getWStr();
+
+        auto postEvent = oData.getObject("PostEvent");
+        if (postEvent)
+          ci.postEvent = postEvent.getWStr();
+
+        auto importStamp = oData.getObject("ImportStamp");
+        if (importStamp)
+          ci.importTimeStamp = importStamp.getWStr();
+      }
+    }
+    catch (std::exception &) {
+      cinfo.pop_front();
+    }
+  }
 
   if (!getServerName().empty())
     sqlConnection->listCompetitions(this, true);
 
-  for (list<CompetitionInfo>::iterator it=cinfo.begin(); it!=cinfo.end(); ++it) {
-    if (it->Name.size() > 1 && it->Name[0] == '%')
-      it->Name = lang.tl(it->Name.substr(1));
-  }
-
-/*
-  vector<pair<wstring, wstring>> cc;
   for (auto &c : cinfo) {
-    cc.emplace_back(c.NameId, c.Date + L": " + c.Name);
+    if (c.name.size() > 1 && c.name[0] == '%')
+      c.name = lang.tl(c.name.substr(1));
   }
-  sort(cc.begin(), cc.end());
-  for (auto &c : cc) {
-    OutputDebugString(c.first.c_str());
-    OutputDebugString(L", ");
-    OutputDebugString(c.second.c_str());
-    OutputDebugString(L"\n");
-  }
-*/
   return true;
 }
 
@@ -3948,9 +3902,9 @@ bool oEvent::enumerateBackups(const wstring &file) {
   backupInfo.sort();
 
   int id = 1;
-  for (list<BackupInfo>::iterator it = backupInfo.begin(); it != backupInfo.end(); ++it) {
-    it->backupId = id++;
-  }
+  for (auto &bu : backupInfo) 
+    bu.backupId = id++;
+
   return true;
 }
 
@@ -3964,12 +3918,12 @@ const BackupInfo &oEvent::getBackup(int bid) const {
 }
 
 void oEvent::deleteBackups(const BackupInfo &bu) {
-  wstring file = bu.fileName + bu.Name;
+  wstring file = bu.fileName + bu.name;
   list<wstring> toRemove;
 
   for (list<BackupInfo>::iterator it = backupInfo.begin(); it != backupInfo.end(); ++it) {
-    if (file == it->fileName + it->Name)
-      toRemove.push_back(it->FullPath);
+    if (file == it->fileName + it->name)
+      toRemove.push_back(it->fullPath);
   }
   if (!toRemove.empty()) {
     wchar_t path[260];
@@ -3991,9 +3945,7 @@ void oEvent::deleteBackups(const BackupInfo &bu) {
   }
 }
 
-
-bool oEvent::listBackups(gdioutput &gdi, GUICALLBACK cb)
-{
+bool oEvent::listBackups(gdioutput &gdi, GUICALLBACK cb) {
   int y = gdi.getCY();
   int x = gdi.getCX();
 
@@ -4002,9 +3954,9 @@ bool oEvent::listBackups(gdioutput &gdi, GUICALLBACK cb)
     list<BackupInfo>::iterator sum_size = it;
     size_t s = 0;
     //string date = it->Modified;
-    wstring file = it->fileName + it->Name;
+    wstring file = it->fileName + it->name;
 
-    while(sum_size != backupInfo.end() && file == sum_size->fileName + sum_size->Name) {
+    while(sum_size != backupInfo.end() && file == sum_size->fileName + sum_size->name) {
       s += sum_size->fileSize;
       ++sum_size;
     }
@@ -4020,7 +3972,7 @@ bool oEvent::listBackups(gdioutput &gdi, GUICALLBACK cb)
       size = itos(s/(1024*1024)) + "." + itos( ((10*(s/1024))/1024)%10) + " MB";
     }
     gdi.dropLine();
-    gdi.addStringUT(gdi.getCY(), gdi.getCX(), boldText, it->Name + L" (" + it->Date + L") " + type, 400);
+    gdi.addStringUT(gdi.getCY(), gdi.getCX(), boldText, it->name + L" (" + it->date + L") " + type, 400);
     
     gdi.pushX();
     gdi.fillRight();
@@ -4030,8 +3982,8 @@ bool oEvent::listBackups(gdioutput &gdi, GUICALLBACK cb)
     gdi.popX();
     gdi.dropLine(1.5);
     y = gdi.getCY();
-    while(it != backupInfo.end() && file == it->fileName + it->Name) {
-      gdi.addStringUT(y, x+30, 0, it->Modified, 400, cb).setExtra(it->backupId);
+    while(it != backupInfo.end() && file == it->fileName + it->name) {
+      gdi.addStringUT(y, x+30, 0, it->modified, 400, cb).setExtra(it->backupId);
       ++it;
       y += gdi.getLineHeight();
     }
@@ -4040,89 +3992,60 @@ bool oEvent::listBackups(gdioutput &gdi, GUICALLBACK cb)
   return true;
 }
 
-bool BackupInfo::operator<(const BackupInfo &ci)
-{
-  if (Date!=ci.Date)
-    return Date>ci.Date;
+bool BackupInfo::operator<(const BackupInfo &ci) const {
+  if (date!=ci.date)
+    return date>ci.date;
 
   if (fileName!=ci.fileName)
     return fileName<ci.fileName;
 
-  return Modified>ci.Modified;
+  return modified>ci.modified;
 }
 
+bool CompetitionInfo::operator<(const CompetitionInfo &ci) const {
+  if (date != ci.date)
+    return date > ci.date;
+  else if (server != ci.server)
+    return server > ci.server;
+  else
+    return modified > ci.modified;
+}
 
-bool oEvent::enumerateBackups(const wstring &file, const wstring &filetype, int type)
-{
-  WIN32_FIND_DATA fd;
-  wchar_t dir[MAX_PATH];
-  wchar_t FullPath[MAX_PATH];
+bool oEvent::enumerateBackups(const wstring &file, const wstring &filetype, int type) {
+  auto res = expandDirectory(file, filetype.c_str());
+ 
+  for (auto &fd : res) {
+    BackupInfo ci;
+    ci.type = type;
+    ci.fullPath = std::move(fd.path);
+    ci.date=L"2007-01-01";
+    ci.fileName = std::move(fd.filename);
+    ci.fileSize = fd.size;
+    ci.modified=fd.modified;
+    xmlparser xp;
 
-  wcscpy_s(dir, MAX_PATH, file.c_str());
+    try {
+      xp.read(ci.fullPath, 5);
+      //xmlobject *xo=xp.getObject("meosdata");
+      const xmlobject date=xp.getObject("Date");
 
-  if (dir[file.length()-1]!='\\')//WCS
-    wcscat_s(dir, MAX_PATH, L"\\");
+      if (date) ci.date=date.getWStr();
 
-  wcscpy_s(FullPath, MAX_PATH, dir);
-  wcscat_s(dir, MAX_PATH, filetype.c_str());
-  HANDLE h=FindFirstFile(dir, &fd);
+      const xmlobject name=xp.getObject("Name");
 
-  if (h==INVALID_HANDLE_VALUE)
-    return false;
-
-  bool more=true;
-  while (more) {
-    if (fd.cFileName[0]!='.') {//Avoid .. and .
-      wchar_t FullPathFile[MAX_PATH];
-      wcscpy_s(FullPathFile, MAX_PATH, FullPath);
-      wcscat_s(FullPathFile, MAX_PATH, fd.cFileName);
-
-      BackupInfo ci;
-
-      ci.type = type;
-      ci.FullPath=FullPathFile;
-      ci.Name=L"";
-      ci.Date=L"2007-01-01";
-      ci.fileName = fd.cFileName;
-      ci.fileSize = fd.nFileSizeLow;
-      size_t pIndex = ci.fileName.find_first_of(L".");
-      if (pIndex>0 && pIndex<ci.fileName.size())
-        ci.fileName = ci.fileName.substr(0, pIndex);
-
-      SYSTEMTIME st;
-      FILETIME localTime;
-      FileTimeToLocalFileTime(&fd.ftLastWriteTime, &localTime);
-      FileTimeToSystemTime(&localTime, &st);
-
-      ci.Modified=convertSystemTimeN(st);
-      xmlparser xp;
-
-      try {
-        xp.read(FullPathFile, 5);
-        //xmlobject *xo=xp.getObject("meosdata");
-        const xmlobject date=xp.getObject("Date");
-
-        if (date) ci.Date=date.getWStr();
-
-        const xmlobject name=xp.getObject("Name");
-
-        if (name) {
-          ci.Name=name.getWStr();
-          if (ci.Name.size() > 1 && ci.Name.at(0) == '%') {
-            ci.Name = lang.tl(ci.Name.substr(1));
-          }
+      if (name) {
+        ci.name=name.getWStr();
+        if (ci.name.size() > 1 && ci.name.at(0) == '%') {
+          ci.name = lang.tl(ci.name.substr(1));
         }
+      }
 
-        backupInfo.push_front(ci);
-      }
-      catch (std::exception &) {
-        //XXX Do what?
-      }
+      backupInfo.push_front(std::move(ci));
     }
-    more=FindNextFile(h, &fd)!=0;
+    catch (std::exception &) {
+      //XXX Do what?
+    }
   }
-
-  FindClose(h);
 
   return true;
 }
@@ -4130,11 +4053,9 @@ bool oEvent::enumerateBackups(const wstring &file, const wstring &filetype, int 
 bool oEvent::fillCompetitions(gdioutput &gdi,
                               const string &name, int type,
                               const wstring &select,
-                              bool doClear) {
+                              bool addNone) {
   cinfo.sort();
-  cinfo.reverse();
-  list<CompetitionInfo>::iterator it;
-  const CompetitionInfo *bestMatch = nullptr; 
+  const CompetitionInfo *bestMatch = nullptr;
 
   auto accept = [this, &bestMatch](const CompetitionInfo &ci) {
     if (bestMatch == nullptr)
@@ -4147,7 +4068,7 @@ bool oEvent::fillCompetitions(gdioutput &gdi,
           bestMatch = &ci;
       }
       else {
-        if (ci.Date > bestMatch->Date) {
+        if (ci.date > bestMatch->date) {
           bestMatch = &ci;
         }
         else {
@@ -4158,43 +4079,55 @@ bool oEvent::fillCompetitions(gdioutput &gdi,
     }
   };
 
-  if (doClear)
-    gdi.clearList(name);
+  vector<pair<wstring, size_t>> cmp;
+  if (addNone)
+    cmp.emplace_back(lang.tl("Ingen[competition]"), -1);
+
   string b;
-  //char bf[128];
-  for (it=cinfo.begin(); it!=cinfo.end(); ++it) {
+  for (auto &c : cinfo) {
     wstring annotation;
-    if (!it->Annotation.empty())
-      annotation = L" (" + it->Annotation + L")";
-    if (it->Server.length()==0) {
-      if (type==0 || type==1) {
-        if (it->NameId == select && !select.empty())
-          accept(*it);
-        wstring bf = L"[" + it->Date + L"] " + it->Name;
-        gdi.addItem(name, bf + annotation, it->Id);
+    if (!c.annotation.empty())
+      annotation = L" (" + c.annotation + L")";
+    if (c.server.length() == 0) {
+      if (type == 0 || type == 1) {
+        if (c.nameId == select && !select.empty())
+          accept(c);
+        cmp.emplace_back(L"[" + c.date + L"] " + c.name + annotation, c.Id);
       }
     }
-    else if (type==0 || type==2) {
-      if (it->NameId == select && !select.empty())
-        accept(*it);
+    else if (type == 0 || type == 2) {
+      if (c.nameId == select && !select.empty())
+        accept(c);
       wstring bf;
-      if (type==0)
-        bf = lang.tl(L"Server: [X] Y#" + it->Date + L"#" + it->Name);
+      if (type == 0)
+        bf = lang.tl(L"Server: [X] Y#" + c.date + L"#" + c.name);
       else
-         bf = L"[" + it->Date + L"] " + it->Name;
+        bf = L"[" + c.date + L"] " + c.name;
 
-      gdi.addItem(name, bf + annotation, 10000000+it->Id);
+      cmp.emplace_back(bf + annotation, 10000000 + c.Id);
     }
   }
 
+  int dupCnt = 0;
+  for (int i = 1; i < cmp.size(); i++) {
+    if (cmp[i].first == cmp[i - 1].first) {
+      if (dupCnt == 0) 
+        cmp[i - 1].first += L" [" + itow(++dupCnt) + L"]";
+
+      cmp[i].first += L" [" + itow(++dupCnt) + L"]";
+    }
+    else
+      dupCnt = 0;
+  }
+
+  gdi.setItems(name, cmp);
   if (bestMatch)
-    gdi.selectItemByData(name.c_str(), bestMatch->Id);
+    gdi.selectItemByData(name, bestMatch->Id);
 
   return true;
 }
 
-void oEvent::checkDB()
-{
+void oEvent::checkDB() {
   if (hasDBConnection()) {
     vector<wstring> err;
     int k=checkChanged(err);
@@ -4279,7 +4212,7 @@ void oEvent::clear()
   updateFreeId();
 
   currentNameId.clear();
-  wcscpy_s(CurrentFile, L"");
+  currentFile.clear();
 
   sqlRunners.reset();
   sqlClasses.reset();
@@ -4298,7 +4231,7 @@ void oEvent::clear()
   nextTimeLineEvent = 0;
 
   tCurrencyFactor = 1;
-  tCurrencySymbol = L"kr";
+  tCurrencySymbol = L" kr";
   tCurrencySeparator = L",";
   tCurrencyPreSymbol = false;
 
@@ -4343,10 +4276,10 @@ void oEvent::setTable(const string &key, const shared_ptr<Table> &table) {
 bool oEvent::deleteCompetition()
 {
   if (!empty() && !hasDBConnection()) {
-    wstring removed = wstring(CurrentFile)+L".removed";
+    wstring removed = currentFile + L".removed";
     ::_wremove(removed.c_str()); //Delete old removed file
     openFileLock->unlockFile();
-    ::_wrename(CurrentFile, removed.c_str());
+    ::_wrename(currentFile.c_str(), removed.c_str());
     return true;
   }
   else return false;
@@ -4375,7 +4308,7 @@ void oEvent::newCompetition(const wstring &name) {
 
   wstring file;
   getNewFileName(file, currentNameId);
-  wcscpy_s(CurrentFile, MAX_PATH, file.c_str());
+  currentFile = file;
 
   oe->updateTabs();
 }
@@ -5441,10 +5374,10 @@ void oEvent::setProperty(const char *name, const wstring &prop) {
   eventProperties[name] = prop;
 }
 
-void oEvent::saveProperties(const wchar_t *file) {
+void oEvent::saveProperties(const wstring &file) {
   map<string, wstring>::const_iterator it;
   xmlparser xml;
-  xml.openOutputT(file, false, "MeOSPreference");
+  xml.openOutputT(file.c_str(), false, "MeOSPreference");
 
   for (it = eventProperties.begin(); it != eventProperties.end(); ++it) {
     xml.write(it->first.c_str(), it->second);
@@ -5453,7 +5386,7 @@ void oEvent::saveProperties(const wchar_t *file) {
   xml.closeOut();
 }
 
-void oEvent::loadProperties(const wchar_t *file) {
+void oEvent::loadProperties(const wstring &file) {
   eventProperties.clear();
   initProperties();
   try {
@@ -6709,12 +6642,27 @@ int oEvent::interpretCurrency(double val, const wstring &cur)  {
   if (_wcsicmp(L"sek", cur.c_str()) == 0)
     setCurrency(1, L"kr", L",", false);
   else if (_wcsicmp(L"eur", cur.c_str()) == 0)
-    setCurrency(100, L"€", L".", false);//WCS
+    setCurrency(100, L"€", L".", false);
 
   return int(floor(val * tCurrencyFactor+0.5));
 }
 
 void oEvent::setCurrency(int factor, const wstring &symbol, const wstring &separator, bool preSymbol) {
+  auto adjustSymbol = [this]() {
+    if (tCurrencySymbol.size() > 0) {
+      if (tCurrencyPreSymbol) {
+        wchar_t end = *tCurrencySymbol.rbegin();
+        if ((end >= 'a' && end <= 'z') || end >= 'A' && end <= 'Z')
+          tCurrencySymbol += L" ";
+      }
+      else {
+        wchar_t end = *tCurrencySymbol.begin();
+        if ((end >= 'a' && end <= 'z') || end >= 'A' && end <= 'Z')
+          tCurrencySymbol = L" " + tCurrencySymbol;
+      }
+    }
+  };
+
   if (factor == -1) {
     // Load from data
     int cf = getDCI().getInt("CurrencyFactor");
@@ -6732,18 +6680,7 @@ void oEvent::setCurrency(int factor, const wstring &symbol, const wstring &separ
     int ps = getDCI().getInt("CurrencyPreSymbol");
     tCurrencyPreSymbol = (ps != 0);
 
-    if (tCurrencySymbol.size() > 0) {
-      if (tCurrencyPreSymbol) {
-        wchar_t end = *tCurrencySymbol.rbegin();
-        if ((end>='a' && end <='z') || end>='A' && end <='Z')
-          tCurrencySymbol += L" ";
-      }
-      else {
-        wchar_t end = *tCurrencySymbol.begin();
-        if ((end>='a' && end <='z') || end>='A' && end <='Z')
-          tCurrencySymbol = L" " + tCurrencySymbol;
-      }
-    }
+    adjustSymbol();
   }
   else {
     tCurrencyFactor = factor;
@@ -6754,6 +6691,7 @@ void oEvent::setCurrency(int factor, const wstring &symbol, const wstring &separ
     getDI().setInt("CurrencyFactor", factor);
     getDI().setString("CurrencySeparator", separator);
     getDI().setInt("CurrencyPreSymbol", preSymbol ? 1 : 0);
+    adjustSymbol();
   }
 }
 
@@ -7289,8 +7227,33 @@ map<oEvent::ExtraFields, wstring> oEvent::getExtraFields(oEvent::ExtraFieldConte
     if (cc.first != context)
       continue;
     size_t descP = w.find_first_of(';');
-    if (descP == wstring::npos)
-      extraFields[cc.second] = L"";
+    if (descP == wstring::npos) {
+      wstring &descr = extraFields[cc.second];
+
+      switch (cc.second) {
+      case ExtraFields::Nationality:
+        descr = L"Nationalitet";
+        break;
+      case ExtraFields::Sex:
+        descr = L"Kön";
+        break;
+      case ExtraFields::BirthDate:
+        descr = L"Födelsedatum";
+        break;
+      case ExtraFields::Rank:
+        descr = L"Ranking";
+        break;
+      case ExtraFields::Phone:
+        descr = L"Telefon";
+        break;
+      case ExtraFields::StartTime:
+        descr = L"Starttid";
+        break;
+      case ExtraFields::Bib:
+        descr = L"Nummerlapp";
+        break;
+      }
+    }
     else
       extraFields[cc.second] = w.substr(descP+1);
   }
@@ -7394,6 +7357,98 @@ void oEvent::updateExtraFields(ExtraFieldContext context, const map<ExtraFields,
   unsplit<wstring>(spOut, L"|", res);
 
   getDI().setString("ExtraFields", res);
+}
+
+map<int, pair<wstring, FeeType>> oEvent::getExtraFeeNames() const {
+  map<int, pair<wstring, FeeType>> out;
+  wstring ws = getDCI().getString("ExtraFeeTypes");
+  vector<wstring> sp;
+  split(ws, L"|", sp);
+  for (auto &ft : sp) {
+    int id = _wtoi(ft.c_str());
+    size_t s = ft.find_first_of(';');
+    if (id > 0 && s != wstring::npos && s + 1 < ft.length()) {
+      FeeType type = FeeType::Service;
+      if (s > 0 && ft[s - 1] == '$')
+        type = FeeType::Fee;
+
+      out.try_emplace(id, ft.substr(s + 1), type); 
+    }
+  }
+
+  return out;
+}
+
+void oEvent::setExtraFeeNames(const map<int, pair<wstring, FeeType>> &feeTypes) {
+  wstring data;
+  auto type = [](FeeType type) {
+    if (type == FeeType::Fee)
+      return L"$";
+    else
+      return L"";
+  };
+
+  for (auto &[id, nameType] : feeTypes) {
+    if (!data.empty())
+      data += L'|';
+    if (nameType.first.find_first_of('|') != wstring::npos) {
+      wstring namec = nameType.first;
+      replace(namec.begin(), namec.end(), '|', ':');
+      data += itow(id) + type(nameType.second) + L";" + namec;
+    }
+    else {
+      data += itow(id) + type(nameType.second) + L";" + nameType.first;
+    }
+  }
+  getDI().setString("ExtraFeeTypes", data);
+}
+
+void oEvent::setExtraFeeName(int id, const wstring &name, FeeType type) {
+  auto ef = getExtraFeeNames();
+
+  if (id == -1) {
+    if (ef.empty())
+      id = 1;
+    else
+      id = ef.rbegin()->first + 1;
+  }
+  
+  if (id > 0) {
+    if (!name.empty()) {
+      ef[id].first = name;
+      ef[id].second = type;
+    }
+    else
+      ef.erase(id);
+  }
+  else
+    throw std::exception("Invalid argument");
+
+  setExtraFeeNames(ef);
+}
+
+bool oEvent::isExtraFeeIdUsed(int feeId) const {
+  for (auto &r : Runners) {
+    if (r.isRemoved())
+      continue;
+
+    for (auto &[id, amount, paid] : r.getExtraFees()) {
+      if (id == feeId)
+        return true;
+    }
+  }
+
+  for (auto &t : Teams) {
+    if (t.isRemoved())
+      continue;
+
+    for (auto &[id, amount, paid] : t.getExtraFees()) {
+      if (id == feeId)
+        return true;
+    }
+  }
+
+  return false;
 }
 
 const CardSystem& oEvent::getCardSystem() const {

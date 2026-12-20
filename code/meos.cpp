@@ -89,7 +89,7 @@ HWND hWndWorkspace;
 #pragma comment(linker,"\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
 void removeTempFiles();
-void Setup(bool overwrite, bool overwriteAll);
+void setup(bool overwrite, bool overwriteAll);
 void saveMainWindowPos();
 
 // Global Variables:
@@ -143,8 +143,9 @@ void LoadPage(gdioutput& gdi, TabType type) {
   gdi.setWaitCursor(false);
 }
 
-// Path to settings file
-static wchar_t settings[260];
+
+static wstring settings;
+
 // Startup path
 wchar_t programPath[MAX_PATH];
 // Exe path
@@ -209,17 +210,22 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
                       _In_ LPWSTR lpCmdLine,
                       _In_ int nCmdShow) {
   hInst = hInstance; // Store instance handle in our global variable
-  
+
+#ifdef _DEBUG
   atexit(dumpLeaks);	//
   _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
+#endif
 
   if (wcsstr(lpCmdLine, L"-s") != 0) {
-    Setup(true, false);
+    setup(true, false);
     exit(0);
   }
   else if (wcsstr(lpCmdLine, L"-test") != 0) {
     enableTests = true;
   }
+
+  getUserFile(L"", Location::New);
+  setup(false, false);
 
   HWND hSplash = nullptr;
   if (wcsstr(lpCmdLine, L"-nosplash") == 0) {
@@ -290,7 +296,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     oAbstractRunner::encodeStatus(st);
   }
 
-  getUserFile(settings, L"meoswpref.xml");
+  settings = getUserFile(L"meoswpref.xml", Location::Both);
   Parser::test();
 
   int rInit = std::abs(int(GetTickCount64() / 100));
@@ -319,12 +325,15 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
   if (fileExists(settings)) {
     gEvent->loadProperties(settings);
   }
-  else {
-    wchar_t oldSettings[260];  
+  else {  
     // Read from older version
-    getUserFile(oldSettings, L"meospref.xml");
+    wstring oldSettings = getUserFile(L"meospref.xml", Location::Old);
     gEvent->loadProperties(oldSettings);
   }
+  settings = getUserFile(L"meoswpref.xml", Location::New);
+  setup(false, false);
+
+
   gEvent->clear();
 
   lang.get().addLangResource(L"English", L"104");
@@ -344,8 +353,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     lang.get().addLangResource(L"Extraspråk", L"extra.lng");
   }
   else {
-    wchar_t lpath[260];
-    getUserFile(lpath, L"extra.lng");
+    auto lpath = getUserFile(L"extra.lng", Location::Both);
     if (fileExists(lpath))
       lang.get().addLangResource(L"Extraspråk", lpath);
   }
@@ -371,53 +379,49 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 
   try {
     vector<wstring> res;
+    set<wstring> added;
+
+    auto expand = [&](const wstring &path) {
+      if (fileExists(path)) {
+        for (auto &fn : expandDirectory(path, L"*.lxml")) {
+          if (added.insert(fn.filename).second)
+            res.push_back(fn.path);
+        }
+        for (auto &fn : expandDirectory(path, L"*.listdef")) {
+          if (added.insert(fn.filename).second)
+            res.push_back(fn.path);
+        }
+      }
+    };
+
 #ifdef _DEBUG
-    expandDirectory(L".\\..\\Lists\\", L"*.lxml", res);
-    expandDirectory(L".\\..\\Lists\\", L"*.listdef", res);
+    expand(L".\\..\\Lists\\");
 #endif
-    
-    if (exePath[0]) {
-      expandDirectory(exePath, L"*.lxml", res);
-      expandDirectory(exePath, L"*.listdef", res);
-    }
 
-    expandDirectory(programPath, L"*.lxml", res);
-    expandDirectory(programPath, L"*.listdef", res);
+    if (exePath[0]) 
+      expand(exePath);
 
-    wchar_t listpath[MAX_PATH];
-    getUserFile(listpath, L"");
-    expandDirectory(listpath, L"*.lxml", res);
-    expandDirectory(listpath, L"*.listdef", res);
+    expand(programPath);
+    expand(getUserFile(L"", Location::New));
+    expand(getUserFile(L"", Location::Old));
 
     wstring err;
-    set<wstring> processed;
     for (size_t k = 0; k<res.size(); k++) {
       try {
-
-        wchar_t filename[128];
-        wchar_t ext[32];
-        _wsplitpath_s(res[k].c_str(), NULL, 0, NULL, 0, filename, 128, ext, 32);
-        wstring fullFile = wstring(filename) + ext;
-        if (processed.count(fullFile))
-          continue;
-        processed.insert(fullFile);
         xmlparser xml;
-
-        wcscpy_s(listpath, res[k].c_str());
-        xml.read(listpath);
-
+        xml.read(res[k]);
         xmlobject xlist = xml.getObject(0);
         gEvent->getListContainer().load(MetaListContainer::InternalList, xlist, true);
       }
       catch (meosException &ex) {
-        wstring errLoc = L"Kunde inte ladda X\n\n(Y)#" + wstring(listpath) + L"#" + lang.tl(ex.wwhat());
+        wstring errLoc = L"Kunde inte ladda X\n\n(Y)#" + wstring(res[k]) + L"#" + lang.tl(ex.wwhat());
         if (err.empty())
           err = lang.tl(errLoc);
         else
           err += L"\n" + lang.tl(errLoc);
       }
       catch (std::exception &ex) {
-        wstring errLoc = L"Kunde inte ladda X\n\n(Y)#" + wstring(listpath) + L"#" + lang.tl(ex.what());
+        wstring errLoc = L"Kunde inte ladda X\n\n(Y)#" + wstring(res[k]) + L"#" + lang.tl(ex.what());
         if (err.empty())
           err = lang.tl(errLoc);
         else
@@ -1783,7 +1787,7 @@ LRESULT CALLBACK About(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
 }
 
 
-namespace setup {
+namespace setupdata {
 const int nFiles=7;
 const wchar_t *fileList[nFiles]={L"baseclass.xml",
                                  L"wfamily.mwd",
@@ -1794,28 +1798,28 @@ const wchar_t *fileList[nFiles]={L"baseclass.xml",
                                  L"database.wpersons"};
 }
 
-void Setup(bool overwrite, bool overwriteAll)
-{
+void setup(bool overwrite, bool overwriteAll) {
   static bool isSetup=false;
   if (isSetup && overwrite==false)
     return;
   isSetup=true; //Run at most once.
 
-  vector<pair<wstring, bool> > toInstall;
-  for(int k=0;k<setup::nFiles;k++) {
-    toInstall.push_back(make_pair(wstring(setup::fileList[k]), overwriteAll));
+  vector<pair<wstring, bool>> toInstall;
+  for(int k=0;k<setupdata::nFiles;k++) {
+    toInstall.push_back(make_pair(wstring(setupdata::fileList[k]), overwriteAll));
   }
 
   wchar_t dir[260];
   GetCurrentDirectory(260, dir);
   vector<wstring> dyn;
-  if (overwrite)
-    expandDirectory(dir, L"*.meos", dyn);
-  
+  if (overwrite) {
+    for (auto &fn : expandDirectory(dir, L"*.meos"))
+      dyn.push_back(fn.path);
+  }
+
   for (size_t k = 0; k < dyn.size(); k++)
     toInstall.push_back(make_pair(dyn[k], true));
 
-  wchar_t bf[260];
   for(size_t k=0; k<toInstall.size(); k++) {
     const wstring src = toInstall[k].first;
     wchar_t filename[128];
@@ -1823,18 +1827,16 @@ void Setup(bool overwrite, bool overwriteAll)
     _wsplitpath_s(src.c_str(), NULL, 0, NULL,0, filename, 128, ext, 32);
     wstring fullFile = wstring(filename) + ext;
     
-    getUserFile(bf, fullFile.c_str());
+    wstring bf = getUserFile(fullFile, Location::New);
     bool canOverwrite = overwrite && toInstall[k].second;
-    CopyFile(toInstall[k].first.c_str(), bf, !canOverwrite);
+    CopyFile(toInstall[k].first.c_str(), bf.c_str(), !canOverwrite);
   }
 }
 
-void exportSetup()
-{
-  wchar_t bf[260];
-  for(int k=0;k<setup::nFiles;k++) {
-    getUserFile(bf, setup::fileList[k]);
-    CopyFile(bf, setup::fileList[k], false);
+void exportSetup() {
+  for(int k=0;k<setupdata::nFiles;k++) {
+    auto fn = getUserFile(setupdata::fileList[k], Location::Both);
+    CopyFile(fn.c_str(), setupdata::fileList[k], false);
   }
 }
 
@@ -1848,7 +1850,7 @@ wstring getMeOSFile(const wchar_t *fileName) {
   out += fileName;
   return out;
 }
-
+/*
 bool getUserFile(wchar_t* FileNamePath, const wchar_t* FileName) {
   wchar_t Path[MAX_PATH];
   wchar_t AppPath[MAX_PATH];
@@ -1879,10 +1881,57 @@ wstring getUserFile(const wchar_t *fileName) {
   wchar_t path[MAX_PATH] = {};
   getUserFile(path, fileName);
   return path;
-}
+}*/
 
-wstring getUserFile(const wstring &in) {
-  return getUserFile(in.c_str());
+wstring getUserFile(const wstring &in, Location location) {
+  wstring out, outsave;
+  wchar_t Path[MAX_PATH];
+  wchar_t AppPath[MAX_PATH];
+
+  if (location != Location::Old) {
+    if (SHGetSpecialFolderPath(hWndMain, Path, CSIDL_LOCAL_APPDATA, 1) != NOERROR) {
+      int i = wcslen(Path);
+      if (Path[i - 1] != '\\')
+        wcscat_s(Path, MAX_PATH, L"\\");
+
+      wcscpy_s(AppPath, MAX_PATH, Path);
+      wcscat_s(AppPath, MAX_PATH, L"MeOS\\");
+
+      CreateDirectory(AppPath, NULL);
+      out = AppPath + in;
+
+      if (location == Location::Both) {
+        if (!fileExists(out)) {
+          outsave.swap(out);
+        }
+      }
+    }
+  }
+
+  if (out.empty()) {
+    if (SHGetSpecialFolderPath(hWndMain, Path, CSIDL_APPDATA, 1) != NOERROR) {
+      int i = wcslen(Path);
+      if (Path[i - 1] != '\\')
+        wcscat_s(Path, MAX_PATH, L"\\");
+
+      wcscpy_s(AppPath, MAX_PATH, Path);
+      wcscat_s(AppPath, MAX_PATH, L"Meos\\");
+
+      // Don't create 
+      out = AppPath + in;
+
+      if (location == Location::Both) {
+        if (!fileExists(out)) {
+          out = std::move(outsave); // Prefer new location if none exist
+        }
+      }
+    }
+  }
+
+  if (out.empty())
+    out = in;
+
+  return out;
 }
 
 bool getDesktopFile(wchar_t *fileNamePath, const wchar_t *fileName, const wchar_t *subFolder)

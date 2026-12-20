@@ -5258,9 +5258,11 @@ void gdioutput::drawBox(HDC hDC, InfoBox& box, RECT& pos) {
 void gdioutput::drawBoxBg(HDC hDC, const InfoBox& box) const {
   DWORD c;
   if (box.style == BoxStyle::HeaderWarning)
-   c = colorLightRed;
+    c = colorLightRed;
+  else if (box.style == BoxStyle::Hint)
+    c = colorLightBlue;
   else
-   c = GetSysColor(COLOR_INFOBK);
+    c = GetSysColor(COLOR_INFOBK);
 
   double red = GetRValue(c);
   double green = GetGValue(c);

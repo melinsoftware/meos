@@ -63,9 +63,8 @@ map<wstring, wstring> oClub::manualCompactNameMap;
 extern wchar_t exePath[MAX_PATH];
 
 void oClub::loadNameMap() {
-  wchar_t ccpath[MAX_PATH];
   // To run in debugger, copy this file (from the installation) to MeOS data directory or to the folder of the exe file
-  getUserFile(ccpath, L"clubnamemap.csv");  
+  auto ccpath = getUserFile(L"clubnamemap.csv", Location::Both);  
   wstring path = ccpath;
 
   if (!fileExists(path) && exePath[0]) {
@@ -583,7 +582,7 @@ void oClub::addRunnerInvoiceLine(const pRunner r, bool inTeam,
                                  const InvoiceData &data, 
                                  list<InvoiceLine> &lines) const {
   int xs = data.xs;
-  lines.push_back(InvoiceLine());
+  lines.emplace_back();
   InvoiceLine &line = lines.back();
 
   if (r->getTeam() && !inTeam && !r->isPatrolMember())
@@ -655,6 +654,28 @@ void oClub::addRunnerInvoiceLine(const pRunner r, bool inTeam,
   line.paid = paid;
   line.payMode = pm;
   line.addString(xs+data.resPos, ts);
+
+  auto ef = r->getExtraFees();
+  if (!ef.empty()) {
+    auto efn = oe->getExtraFeeNames();
+    sort(ef.begin(), ef.end());
+    for (auto &[id, amount, paid] : ef) {
+      auto name = efn.find(id);
+      if (name == efn.end())
+        continue;
+      lines.emplace_back();
+      auto &lb = lines.back();
+
+      lb.addString(xs + data.clsPos / 2, name->second.first);
+      lb.addString(xs + data.feePos, oe->formatCurrency(amount), true);
+      if (paid > 0)
+        lb.addString(xs + data.paidPos, oe->formatCurrency(paid)), true;
+
+      lb.fee = amount;
+      lb.paid = paid;
+      lb.payMode = pm;
+    }
+  }
 }
 
 void oClub::addTeamInvoiceLine(const pTeam t, const map<int, wstring> &definedPayModes, 
@@ -1100,51 +1121,40 @@ void oEvent::setupClubInfoData() {
   inthashmap runners(Clubs.size());
 
   // Individual fees
-  for (oRunnerList::iterator it = Runners.begin(); it != Runners.end(); ++it) {
-    if (it->isRemoved())
+  for (auto &r : Runners) {
+    if (r.isRemoved())
       continue;
-    oRunner &r = *it;
     if (r.Club) {
       int id = r.Club->Id;
       ++runners[id];
-      oDataConstInterface di = r.getDCI();
-      bool skip = r.Class && r.Class->getClassStatus() == oClass::ClassStatus::InvalidRefund;
 
-      if (!skip) {
-        int cardFee = r.getRentalCardFee(false);
-        fee[id] += di.getInt("Fee") + cardFee;
-      }
-      paid[id] += di.getInt("Paid");
+      fee[id] += r.getEconomy(oAbstractRunner::Eco::Fee);
+      paid[id] += r.getEconomy(oAbstractRunner::Eco::Paid);
     }
   }
 
   // Team fees
-  for (oTeamList::iterator it = Teams.begin(); it != Teams.end(); ++it) {
-    if (it->isRemoved())
+  for (auto &t : Teams) {
+    if (t.isRemoved())
       continue;
-    oTeam &t = *it;
     if (t.Club) {
       int id = t.Club->Id;
-      oDataConstInterface di = t.getDCI();
-      bool skip = t.Class && t.Class->getClassStatus() == oClass::ClassStatus::InvalidRefund;
-
-      if (!skip) {
-        fee[id] += di.getInt("Fee");
-      }
-      paid[id] += di.getInt("Paid");
+      
+      fee[id] += t.getEconomy(oAbstractRunner::Eco::Fee);
+      paid[id] += t.getEconomy(oAbstractRunner::Eco::Paid);
     }
   }
 
-  for (oClubList::iterator it = Clubs.begin(); it != Clubs.end(); ++it) {
-    int id = it->Id;
-    it->tFee = fee[id];
-    it->tPaid = paid[id];
-    it->tNumRunners = runners[id];
+  for (auto &c : Clubs) {
+    if (!c.isRemoved()) {
+      c.tFee = fee[c.Id];
+      c.tPaid = paid[c.Id];
+      c.tNumRunners = runners[c.Id];
+    }
   }
 
   tClubDataRevision = dataRevision;
 }
-
 
 bool oClub::isVacant() const {
   return getId() == oe->getVacantClubIfExist(false);

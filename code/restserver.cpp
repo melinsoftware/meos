@@ -429,10 +429,10 @@ void RestServer::computeInternal(oEvent &ref, shared_ptr<RestServer::EventReques
       rq->image = image.getRawData(imgId);
     }
     else {
-      wchar_t fn[260];
+      wstring fn;
       if (imageId.find_first_of("\\/.?*") == string::npos) {
         wstring par = wideParam(imageId) + L".png";
-        getUserFile(fn, par.c_str());
+        fn = getUserFile(par, Location::Both);
         ifstream fin;
         fin.open(fn, ios::binary);
         if (fin.good()) {

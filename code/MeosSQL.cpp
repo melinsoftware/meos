@@ -28,7 +28,6 @@
 
 #include "MeosSQL.h"
 
-#include "oRunner.h"
 #include "oEvent.h"
 #include "meos_util.h"
 #include "RunnerDB.h"
@@ -284,27 +283,27 @@ bool MeosSQL::listCompetitions(oEvent *oe, bool keepConnection) {
 
         if (int(row["Version"]) <= oe->dbVersion) {
           CompetitionInfo ci;
-          ci.Name = fromUTF((string)row["Name"]);
-          ci.Annotation = fromUTF((string)row["Annotation"]);
+          ci.name = fromUTF((string)row["Name"]);
+          ci.annotation = fromUTF((string)row["Annotation"]);
           ci.Id = row["Id"];
-          ci.Date = fromUTF((string)row["Date"]);
-          ci.FullPath = fromUTF((string)row["NameId"]);
-          ci.NameId = fromUTF((string)row["NameId"]);
-          ci.Server = oe->MySQLServer;
-          ci.ServerPassword = oe->MySQLPassword;
-          ci.ServerUser = oe->MySQLUser;
-          ci.ServerPort = oe->MySQLPort;
+          ci.date = fromUTF((string)row["Date"]);
+          ci.fullPath = fromUTF((string)row["NameId"]);
+          ci.nameId = fromUTF((string)row["NameId"]);
+          ci.server = oe->MySQLServer;
+          ci.serverPassword = oe->MySQLPassword;
+          ci.serverUser = oe->MySQLUser;
+          ci.serverPort = oe->MySQLPort;
 
           oe->cinfo.push_front(ci);
         }
         else {
           CompetitionInfo ci;
-          ci.Name = fromUTF(string(row["Name"]));
-          ci.Date = fromUTF(string(row["Date"]));
-          ci.Annotation = fromUTF(string(row["Annotation"]));
+          ci.name = fromUTF(string(row["Name"]));
+          ci.date = fromUTF(string(row["Date"]));
+          ci.annotation = fromUTF(string(row["Annotation"]));
           ci.Id=0;
-          ci.Server="bad";
-          ci.FullPath=fromUTF(string(row["NameId"]));
+          ci.server="bad";
+          ci.fullPath=fromUTF(string(row["NameId"]));
           oe->cinfo.push_front(ci);
         }
       }

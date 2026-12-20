@@ -269,6 +269,8 @@ private:
   int check_toolbar_xb = 0;
   int check_toolbar_yb = 0;
 
+  bool shownDirectEntryHint = false;
+
   enum class CheckBox {
     Interactive, 
     UseDB,

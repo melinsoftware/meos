@@ -260,7 +260,14 @@ int convertDynamicBase(const wstring &s, long long &out);
 void convertDynamicBase(long long val, int base, wchar_t out[16]);
 
 /// Find all files in dir matching given file pattern
-bool expandDirectory(const wchar_t *dir, const wchar_t *pattern, vector<wstring> &res);
+struct FileInfo {
+  wstring path;
+  wstring filename;
+  size_t size;
+  string modified;
+};
+
+vector<FileInfo> expandDirectory(const wstring &dir, const wchar_t *pattern);
 
 enum PersonSex {sFemale = 1, sMale, sBoth, sUnknown};
 

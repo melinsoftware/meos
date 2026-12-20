@@ -33,7 +33,6 @@
 #include "gdifonts.h"
 #include "oEvent.h"
 #include "tabbase.h"
-#include "CommDlg.h"
 #include "random.h"
 #include "metalist.h"
 
@@ -954,9 +953,7 @@ wstring MethodEditor::getInternalPath(const string &tag) {
   else
     resFile = L"imp_" + gdi_main->widen(udTag) + L".rules";
 
-  wchar_t path[260];
-  getUserFile(path, resFile.c_str());
-  return path;
+  return getUserFile(resFile.c_str(), Location::New);
 }
 
 bool MethodEditor::resultIsInstalled() const {

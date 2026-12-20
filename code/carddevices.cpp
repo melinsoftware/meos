@@ -173,7 +173,7 @@ void __cdecl mconAddPunch(const MConFreePunch* punch) {
 }
 
 wstring CardDevices::getConfigFile() const {
-  return getUserFile(L"devices.config");
+  return getUserFile(L"devices.config", Location::New);
 }
 
 void CardDevices::loadExt() {

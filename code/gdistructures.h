@@ -466,6 +466,7 @@ public:
 enum class BoxStyle {
   Header,
   HeaderWarning,
+  Hint,
   SubLine,
 };
 

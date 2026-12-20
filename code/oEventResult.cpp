@@ -739,12 +739,31 @@ const shared_ptr<GeneralResult> &oEvent::getGeneralResult(const string &tag, wst
 
 void oEvent::loadGeneralResults(bool forceReload, bool loadFromDisc) const {
 //  OutputDebugString("Load General Results\n");
-  wchar_t bf[260];
-  getUserFile(bf, L"");
-  vector<wstring> res;
-  expandDirectory(bf, L"*.rules", res);
-  vector<wstring> res2;
-  expandDirectory(bf, L"*.brules", res2);
+  auto path = getUserFile(L"", Location::New);
+  auto res = expandDirectory(path, L"*.rules");
+  auto res2 = expandDirectory(path, L"*.brules");
+
+  auto path2 = getUserFile(L"", Location::Old);
+  auto resB = expandDirectory(path2, L"*.rules");
+  auto res2B = expandDirectory(path2, L"*.brules");
+
+  set<wstring> fn;
+  for (auto &r : res)
+    fn.insert(r.filename);
+
+  for (auto &r : res2)
+    fn.insert(r.filename);
+
+  // Add missing files from old location
+  for (auto &r : resB) {
+    if (fn.insert(r.filename).second)
+      res.push_back(r);
+  }
+
+  for (auto &r : res2B) {
+    if (fn.insert(r.filename).second)
+      res2.push_back(r);
+  }
 
   DynamicResult dr;
   pair<wstring, wstring> err;
@@ -853,10 +872,10 @@ void oEvent::loadGeneralResults(bool forceReload, bool loadFromDisc) const {
 
     for (size_t k = 0; k < res2.size(); k++) {
       try {
-        if (loaded.count(res2[k]))
+        if (loaded.count(res2[k].path))
           continue;
 
-        dr.load(res2[k]);
+        dr.load(res2[k].path);
         string tag = DynamicResult::undecorateTag(dr.getTag());
         int iter = 1;
         while (tags.count(tag)) {
@@ -876,17 +895,17 @@ void oEvent::loadGeneralResults(bool forceReload, bool loadFromDisc) const {
           drp->setBuiltIn();
 
         loadedRes.insert(drp->getHashCode());
-        newGeneralResults.push_back(GeneralResultCtr(res2[k], drp));
+        newGeneralResults.push_back(GeneralResultCtr(res2[k].path, drp));
       }
       catch (meosException &ex) {
         if (err.first.empty()) {
-          err.first = res2[k];
+          err.first = res2[k].path;
           err.second = ex.wwhat();
         }
       }
       catch (std::exception &ex) {
         if (err.first.empty()) {
-          err.first = res2[k];
+          err.first = res2[k].path;
           err.second = gdibase.widen(ex.what());
         }
       }

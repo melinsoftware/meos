@@ -4042,30 +4042,33 @@ void oRunner::apply(ChangeType changeType, pRunner src) {
   }
 }
 
-void oRunner::cloneStartTime(const pRunner r) {
+void oRunner::cloneStartTime(const oRunner &r) {
   if (tParentRunner)
     tParentRunner->cloneStartTime(r);
   else {
-    setStartTime(r->getStartTime(), true, ChangeType::Update);
+    setStartTime(r.getStartTime(), true, ChangeType::Update);
 
-    for (size_t k=0; k < min(multiRunner.size(), r->multiRunner.size()); k++) {
-      if (multiRunner[k]!=0 && r->multiRunner[k]!=0)
-        multiRunner[k]->setStartTime(r->multiRunner[k]->getStartTime(), true, ChangeType::Update);
+    for (size_t k=0; k < min(multiRunner.size(), r.multiRunner.size()); k++) {
+      if (multiRunner[k]!=0 && r.multiRunner[k]!=0)
+        multiRunner[k]->setStartTime(r.multiRunner[k]->getStartTime(), true, ChangeType::Update);
     }
     apply(ChangeType::Update, nullptr);
   }
 }
 
-void oRunner::cloneData(const pRunner r) {
+void oRunner::cloneData(const oRunner &r) {
   if (tParentRunner)
     tParentRunner->cloneData(r);
   else {
     size_t t = sizeof(oData);
-    memcpy(oData, r->oData, t);
+    memcpy(oData, r.oData, t);
   }
 }
 
-unsigned static nStageMaxStored = -1;
+namespace {
+  unsigned nStageMaxStored = -1;
+  map<int, pair<wstring, FeeType>> extraFeeNamesTable;
+}
 
 const shared_ptr<Table> &oRunner::getTable(oEvent *oe) {
   int sn = oe->getStageNumber();
@@ -4077,9 +4080,12 @@ const shared_ptr<Table> &oRunner::getTable(oEvent *oe) {
     sn = max(sn, (ns + 1) / 3);
   }
   sn = min(10, sn);
+  auto efn = oe->getExtraFeeNames();
 
-  if (nStageMaxStored != sn || !oe->hasTable("runner")) {
+  if (nStageMaxStored != sn || efn != extraFeeNamesTable || !oe->hasTable("runner")) {
     nStageMaxStored = sn;
+    extraFeeNamesTable = std::move(efn);
+
     auto table = make_shared<Table>(oe, 20, L"Deltagare", "runners");
 
     table->addColumn("Id", 70, true, true);
@@ -4105,6 +4111,12 @@ const shared_ptr<Table> &oRunner::getTable(oEvent *oe) {
     table->addColumn("Start nr.", 70, true, false);
 
     oe->oRunnerData->buildTableCol(table.get());
+
+    for (auto &[id, name] : extraFeeNamesTable) {
+      table->addColumn(name.first, 70, true, true);
+      wstring shn = L" (" + name.first.substr(0, 2) + L".)";
+      table->addColumn(lang.tl("Betalat") + shn, 70, true, true);
+    }
 
     for (unsigned k = 1; k < nStageMaxStored; k++) {
       table->addColumn(lang.tl("Tid E[stageno]") + itow(k), 70, false, true);
@@ -4173,8 +4185,124 @@ const wstring &oRunner::getUIName() const {
   }
 }
 
-void oRunner::addTableRow(Table &table) const
-{
+void oAbstractRunner::addInputResult(int &row, Table &table, int numResults) const {
+  oAbstractRunner &it =  const_cast<oAbstractRunner &>(*this);
+
+  const wstring &raw = getDCI().getString("InputResult");
+  vector<wstring> spvec;
+  split(raw, L";", spvec);
+
+  for (unsigned j = 0; j + 1 < numResults; j++) {
+    size_t k = j * 4;
+    int rawStat = StatusUnknown;
+    int rawTime = 0;
+    int rawPoints = 0;
+    int place = 0;
+
+    if (k + 3 < spvec.size()) {
+      rawStat = _wtoi(spvec[k].c_str());
+      rawTime = parseRelativeTime(spvec[k + 1].c_str());
+      rawPoints = _wtoi(spvec[k + 2].c_str());
+      place = _wtoi(spvec[k + 3].c_str());
+    }
+    table.set(row++, it, 10200 + j, formatTime(rawTime, SubSecond::AutoIncludeHour));
+    table.set(row++, it, 10300 + j, oEvent::formatStatus(RunnerStatus(rawStat), false), true, cellSelection);
+    table.set(row++, it, 10400 + j, oe->formatScore(rawPoints));
+    table.set(row++, it, 10500 + j, place > 0 ? itow(place) : _EmptyWString);
+  }
+}
+
+void oAbstractRunner::storeInputResult(int id, const wstring &input, int inputId, wstring &output) {
+  int type = (id - 10000) / 100;
+  int stage = id % 100;
+
+  const wstring &raw = getDCI().getString("InputResult");
+  vector<wstring> spvec;
+  split(raw, L";", spvec);
+
+  int nStageNow = spvec.size() / 4;
+  int numStage = max(nStageNow, stage + 1);
+  spvec.resize(numStage * 4);
+
+  switch (type) {
+  case 2:
+  {
+    int time = ::convertAbsoluteTimeHMS(input, -1);
+    spvec[4 * stage + 1] = codeRelativeTimeW(time);
+    output = formatTimeHMS(time);
+  }
+  break;
+  case 3: {
+    if (inputId >= 0) {
+      spvec[4 * stage + 0] = itow(inputId);
+      output = oEvent::formatStatus(RunnerStatus(inputId), false);
+    }
+  }
+        break;
+  case 4:
+  {
+    int points = oe->convertScore(input);
+    spvec[4 * stage + 2] = itow(points);
+    output = oe->formatScore(points);
+  }
+  break;
+  case 5:
+  {
+    int place = _wtoi(input.c_str());
+    output = spvec[4 * stage + 3] = itow(place);
+  }
+  break;
+  }
+
+  wstring out;
+  unsplit<wstring>(spvec, L";", out);
+  getDI().setString("InputResult", out);
+}
+
+void oAbstractRunner::addExtraFee(int &row, Table &table, const map<int, pair<wstring, FeeType>> &feeNames) const {
+  oAbstractRunner &it = const_cast<oAbstractRunner &>(*this);
+
+  auto ef = getExtraFees();
+  auto getFee = [&ef](int id) {
+    for (auto [feeId, amount, paid] : ef) {
+      if (feeId == id)
+        return pair(amount, paid);
+    }
+    return pair(0,0);
+  };
+
+  int fix = 0;
+  for (auto &[id, name] : feeNames) {
+    auto fee = getFee(id);
+    table.set(row++, it, 600 + fix, oe->formatCurrency(fee.first, true), true);
+    table.set(row++, it, 600 + fix + 1, oe->formatCurrency(fee.second, true), true);
+    fix += 2;
+  }
+}
+
+void oAbstractRunner::storeFee(int id, const wstring &input, wstring &output, const map<int, pair<wstring, FeeType>> &feeNames) {
+  int raw = id - 600;
+
+  int ix = raw / 2;
+  int off = raw % 2;
+  auto it = feeNames.begin();
+  while (ix > 0 && it != feeNames.end()) {
+    --ix, ++it;
+  }
+
+  if (it != feeNames.end()) {
+    int amount = oe->interpretCurrency(input);
+
+    if (off == 0) 
+      setExtraFee(it->first, amount, numeric_limits<int>::min()); // Set amount
+    else
+      setExtraFee(it->first, numeric_limits<int>::min(), amount); // Set paid
+    
+    output = oe->formatCurrency(amount);
+  }
+}
+
+void oRunner::addTableRow(Table &table) const {
   oRunner &it = *pRunner(this);
   table.addRow(getId(), &it);
 
@@ -4208,30 +4336,14 @@ void oRunner::addTableRow(Table &table) const
 
   row = oe->oRunnerData->fillTableCol(it, table, true);
   
-  if (nStageMaxStored > 1) {
-    const wstring &raw = getDCI().getString("InputResult");
-    vector<wstring> spvec;
-    split(raw, L";", spvec);
-
-    for (unsigned j = 0; j + 1 < nStageMaxStored; j++) {
-      size_t k = j * 4;
-      int rawStat = StatusUnknown;
-      int rawTime = 0;
-      int rawPoints = 0;
-      int place = 0;
-
-      if (k + 3 < spvec.size()) {
-        rawStat = _wtoi(spvec[k].c_str());
-        rawTime = parseRelativeTime(spvec[k + 1].c_str());
-        rawPoints = _wtoi(spvec[k + 2].c_str());
-        place = _wtoi(spvec[k + 3].c_str());
-      }
-      table.set(row++, it, 200 + j, formatTime(rawTime, SubSecond::AutoIncludeHour));
-      table.set(row++, it, 300 + j, oEvent::formatStatus(RunnerStatus(rawStat), false), true, cellSelection);
-      table.set(row++, it, 400 + j, oe->formatScore(rawPoints));
-      table.set(row++, it, 500 + j, place > 0 ? itow(place) : _EmptyWString);
-    }
+  if (!extraFeeNamesTable.empty()) {
+    addExtraFee(row, table, extraFeeNamesTable);
   }
+
+  if (nStageMaxStored > 1) {
+    addInputResult(row, table, nStageMaxStored);
+  }
+
   table.set(row++, it, TID_INPUTTIME, getInputTimeS(true), true);
   table.set(row++, it, TID_INPUTSTATUS, getInputStatusS(), true, cellSelection);
   table.set(row++, it, TID_INPUTPOINTS, oe->formatScore(inputPoints), true);
@@ -4254,56 +4366,16 @@ pair<int, bool> oRunner::inputData(int id, const wstring &input,
   vector<pair<int, pControl>> mp;
   synchronize(false);
 
-  if (id>1000) {
+  if (id >= 10200 && id < 10600) {
+    storeInputResult(id, input, inputId, output);
+    return make_pair(0, false);
+  }
+  else if (id>1000) {
     return oe->oRunnerData->inputData(this, id, input,
                                         inputId, output, noUpdate);
-  }
-  else if (id >= 200 && id <= 600) {
-    int type = id / 100;
-    int stage = id % 100;
-
-    const wstring &raw = getDCI().getString("InputResult");
-    vector<wstring> spvec;
-    split(raw, L";", spvec);
-
-    int nStageNow = spvec.size() / 4;
-    int numStage = max(nStageNow, stage + 1);
-    spvec.resize(numStage * 4);
-    
-    switch (type) {
-    case 2:
-    {
-      int time = ::convertAbsoluteTimeHMS(input, -1);
-      spvec[4 * stage + 1] = codeRelativeTimeW(time);
-      output = formatTimeHMS(time);
-    }
-    break;
-    case 3: {
-      if (inputId >= 0) {
-        spvec[4 * stage + 0] = itow(inputId);
-        output = oEvent::formatStatus(RunnerStatus(inputId), false);
-      }
-    }
-    break;
-    case 4:
-    {
-      int points = oe->convertScore(input);
-      spvec[4 * stage + 2] = itow(points);
-      output = oe->formatScore(points);
-    }
-    break;
-    case 5:
-    {
-      int place = _wtoi(input.c_str());
-      output = spvec[4 * stage + 3] = itow(place);
-    }
-    break;
-    }
-
-    wstring out;
-    unsplit<wstring>(spvec, L";", out);
-    getDI().setString("InputResult", out);
-
+  } 
+  else if (id >= 600 && id < 700) {
+    storeFee(id, input, output, extraFeeNamesTable);
     return make_pair(0, false);
   }
 
@@ -7574,8 +7646,7 @@ bool oRunner::payBeforeResult(bool checkFlagOnly) const {
     return false;
   if (checkFlagOnly)
     return true;
-  int paid = getDCI().getInt("Paid");
-  return getEntryFee() > paid;
+  return getEconomy(Eco::ToPay) > 0;
 }
 
 void oRunner::setPayBeforeResult(bool flag) {
@@ -8058,14 +8129,136 @@ void oRunner::useFinishTimeFromReadout() {
   }
 }
 
-vector<pair<int, int>> oAbstractRunner::getExtraFees() const {
-  return {};
+vector<tuple<int, int, int>> oAbstractRunner::getExtraFees() const {
+  const wstring &ef = getDCI().getString("ExtraFee");
+  size_t off = 0;
+  vector<tuple<int, int, int>> out;
+  while (off < ef.length()) {
+    size_t sep = ef.find_first_of(';', off);
+    if (sep == wstring::npos || sep + 1 >= ef.length())
+      break;
+
+    int id = _wtoi(&ef[off]);
+    int amount = _wtoi(&ef[sep + 1]);
+    
+    off = ef.find_first_of('|', sep + 1);
+    sep = ef.find_first_of(';', sep + 1);
+    int paid = 0;
+    
+    if (sep != wstring:: npos && sep < off) {
+      paid = _wtoi(&ef[sep + 1]);
+    }
+
+    out.emplace_back(id, amount, paid);
+
+    
+    if (off == wstring::npos)
+      break;
+    off++;
+  }
+  return out;
 }
 
-void oAbstractRunner::setExtraFee(int feeId, int amount) {
+void oAbstractRunner::setExtraFees(const vector<tuple<int, int, int>> &fees) {
+  wstring ef;
+  set<int> used;
+  for (auto &[id, amount, paid] : fees) {
+    if (id <= 0)
+      continue;
+    if (!used.insert(id).second)
+      continue; // Duplicate
+    if (!ef.empty())
+      ef.push_back('|');
 
+    ef += itow(id) + L';' + itow(amount);
+    if (paid != 0)
+      ef += L';' + itow(paid);
+  }
+  getDI().setString("ExtraFee", ef);
+}
+
+int oAbstractRunner::getEconomy(Eco type) const {
+
+  oDataConstInterface di = getDCI();
+  int fee = 0, paid = 0;
+  
+  for (auto &[id, amount, pd] : getExtraFees()) {
+    fee += amount;
+    paid += pd;
+  }
+
+  if (type != Eco::Paid) {
+    bool skip = Class && Class->getClassStatus() == oClass::ClassStatus::InvalidRefund;
+    if (!skip) 
+      fee += di.getInt("Fee");
+    
+    if (type == Eco::Fee || type == Eco::FeeExceptCard)
+      return fee;
+  }
+  paid += di.getInt("Paid");
+
+  if (type == Eco::Paid)
+    return paid;
+  else
+    return fee - paid;
+}
+
+int oRunner::getEconomy(Eco type) const {
+  int v = oAbstractRunner::getEconomy(type);
+  if (type != Eco::Paid && type != Eco::FeeExceptCard) {
+    bool skip = Class && Class->getClassStatus() == oClass::ClassStatus::InvalidRefund;
+    if (!skip)
+      v += getRentalCardFee(false);
+  }
+  
+  return v;
+}
+
+
+void oAbstractRunner::setExtraFee(int feeId, int amount, int paid) {
+  auto ef = getExtraFees();
+  bool done = false;
+  for (int i = 0; i < ef.size(); i++) {
+    auto &[id, samount, spaid] = ef[i];
+    if (id == feeId) {
+
+      if (amount == numeric_limits<int>::min())
+        amount = samount; // Keep old value
+      
+      if (paid == numeric_limits<int>::min())
+        paid = spaid; // Keep old value
+      
+      if (samount == amount && spaid == paid)
+        return; // Nothing to do
+
+      done = true;
+      if (amount != 0 || paid != 0) {
+        samount = amount;
+        spaid = paid;
+      }
+      else {
+        ef.erase(ef.begin() + i);
+      }
+      break;
+    }
+  }
+
+  if (!done) {
+    if (amount == numeric_limits<int>::min())
+      amount = 0; // Keep old value
+
+    if (paid == numeric_limits<int>::min())
+      paid = 0; // Keep old value
+
+    if ((amount != 0 || paid != 0)) {
+      done = true;
+      ef.emplace_back(feeId, amount, paid);
+    }
+  }
+  if (done)
+    setExtraFees(ef);
 }
 
 void oAbstractRunner::clearExtraFees() {
-
+  getDI().setString("ExtraFee", L"");
 }

@@ -26,17 +26,15 @@
 
 ************************************************************************/
 
-
 #include "oDataContainer.h"
 
 #include "oControl.h"
-#include "oCourse.h"
 #include "oClass.h"
-#include "oClub.h"
 #include "oRunner.h"
+#include "oTeam.h"
 #include "oCard.h"
 #include "oFreePunch.h"
-#include "oTeam.h"
+#include "feetypes.h"
 
 #include "intkeymap.hpp"
 #include "meos_util.h"
@@ -151,44 +149,37 @@ struct DrawInfo;
 
 struct CompetitionInfo {
   int Id;
-  wstring Name;
-  wstring Annotation;
-  wstring Date;
-  wstring NameId;
+  wstring name;
+  wstring annotation;
+  wstring date;
+  wstring nameId;
 
   wstring postEvent;
   wstring preEvent;
   wstring importTimeStamp;
 
-  wstring FullPath;
-  string Server;
-  string ServerUser;
-  string ServerPassword;
-  string Modified;
+  wstring fullPath;
+  string server;
+  string serverUser;
+  string serverPassword;
+  string modified;
 
   wstring url;
   wstring firstStart;
   wstring account;
   wstring lastNormalEntryDate;
-  int ServerPort;
+  int serverPort;
   int numConnected; // Number of connected entities
   int backupId; // Used to identify backups
 
-  bool operator<(const CompetitionInfo &ci) {
-    if (Date != ci.Date)
-      return Date < ci.Date;
-    else if (Server != ci.Server)
-      return Server < ci.Server;
-    else
-      return Modified < ci.Modified;
-  }
+  bool operator<(const CompetitionInfo &ci) const;
 };
 
 struct BackupInfo : public CompetitionInfo {
   int type;
   wstring fileName;
   size_t fileSize;
-  bool operator<(const BackupInfo &ci);
+  bool operator<(const BackupInfo &ci) const;
 };
 
 class oListInfo;
@@ -363,7 +354,7 @@ protected:
   mutable map<wstring, ClassMetaType> classTypeNameToType;
 
   MetaListContainer *listContainer;
-  wchar_t CurrentFile[260];
+  wstring currentFile;
   wstring currentNameId;
 
   static int dbVersion;
@@ -669,8 +660,8 @@ public:
   int getMaximalTime() const;
   void setMaximalTime(const wstring &time);
 
-  void saveProperties(const wchar_t *file);
-  void loadProperties(const wchar_t *file);
+  void saveProperties(const wstring &file);
+  void loadProperties(const wstring &file);
 
   /** Get number of classes*/
   int getNumClasses() const;
@@ -1101,11 +1092,11 @@ public:
   void loadDefaults();
 
   void clearListedCmp();
-  bool enumerateCompetitions(const wchar_t *path, const wchar_t *extension);
+  bool enumerateCompetitions();
 
   bool fillCompetitions(gdioutput &gdi, const string &name,
                         int type, const wstring &select = L"",
-                        bool doClear = true);
+                        bool includeNone = false);
 
   bool enumerateBackups(const wstring &path);
   bool listBackups(gdioutput &gdi, GUICALLBACK cb);
@@ -1324,6 +1315,14 @@ public:
 
   void updateExtraFields(ExtraFieldContext context, const map<ExtraFields, wstring> &fields);
 
+  // The map is feeId to Fee Name
+  map<int, pair<wstring, FeeType>> getExtraFeeNames() const;
+  void setExtraFeeNames(const map<int, pair<wstring, FeeType>> &feeTypes);
+  void setExtraFeeName(int id, const wstring &name, FeeType type);
+
+  bool isExtraFeeIdUsed(int feeId) const;
+  map<int, int> getClassTransferMap(const oEvent &ce) const;
+
   const shared_ptr<Table> &getTable(const string &key) const;
   void setTable(const string &key, const shared_ptr<Table> &table);
   bool hasTable(const string &key) const { return tables.count(key) > 0; }
@@ -1532,19 +1531,24 @@ public:
     TransferAnyway,
   };
 
+  map<int, int> transferResult(oEvent &ce,
+                               const set<int> &allowNewEntries,
+                               ChangedClassMethod changeClassMethod,
+                               bool transferAllNoCompete,
+                               vector<pRunner> &changedClass,
+                               vector<pRunner> &changedClassNoResult,
+                               vector<pRunner> &assignedVacant,
+                               vector<pRunner> &newEntries,
+                               vector<pRunner> &notTransfered,
+                               vector<pRunner> &noAssignmentTarget);
+
   void transferResult(oEvent &ce,
+                      const map<int, int> &runnerSrcId2Dst,
                       const set<int> &allowNewEntries,
                       ChangedClassMethod changeClassMethod,
                       bool transferAllNoCompete,
-                      vector<pRunner> &changedClass,
-                      vector<pRunner> &changedClassNoResult,
-                      vector<pRunner> &assignedVacant,
-                      vector<pRunner> &newEntries,
-                      vector<pRunner> &notTransfered,
-                      vector<pRunner> &noAssignmentTarget);
-
-  void transferResult(oEvent &ce,
-                      ChangedClassMethod changeClassMethod,
+                      vector<pTeam> &changedClass,
+                      vector<pTeam> &changedClassNoResult,
                       vector<pTeam> &newEntries,
                       vector<pTeam> &notTransfered,
                       vector<pTeam> &noAssignmentTarget);

@@ -270,8 +270,7 @@ void TabCompetition::newCompetitionGuide(gdioutput &gdi, int step) {
     gdi.dropLine(2);
 
     gdi.addSelection("CmpSel", 300, 400, CompetitionCB, L"Basera på en tidigare tävling:");
-    gdi.addItem("CmpSel", lang.tl("Ingen[competition]"), -1);
-    oe->fillCompetitions(gdi, "CmpSel", 0, L"", false);
+    oe->fillCompetitions(gdi, "CmpSel", 0, L"", true);
     gdi.autoGrow("CmpSel");
     gdi.selectFirstItem("CmpSel");
 
@@ -423,10 +422,8 @@ void TabCompetition::entryChoice(gdioutput &gdi) {
   gdi.dropLine(2);
 }
 
-wstring getHiredCardDefault() {
-  wchar_t path[_MAX_PATH];
-  getUserFile(path, L"hired_card_default.csv");
-  return path;
+wstring getHiredCardDefault(bool forSave) {
+  return getUserFile(L"hired_card_default.csv", forSave ? Location::New : Location::Both);
 }
 
 void resetSaveTimer();
@@ -482,7 +479,7 @@ void TabCompetition::createCompetition(gdioutput &gdi) {
 void TabCompetition::importDefaultHiredCards(gdioutput& gdi) {
   csvparser csv;
   list<vector<wstring>> data;
-  wstring fn = getHiredCardDefault();
+  wstring fn = getHiredCardDefault(false);
   if (fileExists(fn)) {
     try {
       csv.parse(fn, data);

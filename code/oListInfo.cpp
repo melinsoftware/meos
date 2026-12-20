@@ -2250,6 +2250,16 @@ const wstring &oEvent::formatListStringAux(const oPrintPost &pp, const oListPara
         wcscpy_s(wbf, s.c_str());
       }
     break;
+    case lRunnerTotalFee:
+      if (r) {
+        int tf = r->getEconomy(oAbstractRunner::Eco::Fee);
+        int f = r->getDCI().getInt("Fee");
+        wstring s = formatCurrency(f);
+        if (tf != f) // Include total fee also
+          s += L" (" + formatCurrency(tf) + L")";
+        wcscpy_s(wbf, s.c_str());
+      }
+      break;
     case lRunnerExpectedFee:
       if (r) {
         wstring s = formatCurrency(r->getDefaultFee());
@@ -2258,7 +2268,7 @@ const wstring &oEvent::formatListStringAux(const oPrintPost &pp, const oListPara
       break;
     case lRunnerPaid:
       if (r) {
-        wstring s = formatCurrency(r->getDCI().getInt("Paid"));
+        wstring s = formatCurrency(r->getEconomy(oAbstractRunner::Eco::Paid));
         wcscpy_s(wbf, s.c_str());
       }
       break;
@@ -3354,7 +3364,8 @@ bool oListInfo::filterRunner(const oRunner &r) const {
   }
 
   if (filter(EFilterWrongFee)) {
-    if (r.getEntryFee() == r.getDefaultFee())
+    int df = r.getDefaultFee();
+    if (df == 0 || r.getEntryFee() == df || r.getEconomy(oAbstractRunner::Eco::FeeExceptCard) == df)
       return true;
   }
 

@@ -1183,7 +1183,10 @@ int TabRunner::runnerCB(gdioutput &gdi, GuiEventType type, BaseInfo* data) {
         return 0;
       pRunner r = oe->getRunner(runnerId, 0);
       if (r && getExtraWindow("ecosettings", true) == nullptr) {
-        gdioutput* settings = createExtraWindow("ecosettings", lang.tl("Ekonomi"), gdi.scaleLength(550), gdi.scaleLength(350), true);
+        int numExtra = oe->getExtraFeeNames().size();
+        int ff = gdi.getLineHeight() * 2;
+        gdioutput* settings = createExtraWindow("ecosettings", lang.tl("Ekonomi"), 
+                                                gdi.scaleLength(550), gdi.scaleLength(400) + numExtra * ff, true);
         TabRunner &dst = dynamic_cast<TabRunner&>(*settings->getTabs().get(TabType::TRunnerTab));
         dst.loadEconomy(*settings, *r, &gdi, this);
       }
@@ -1295,7 +1298,7 @@ int TabRunner::runnerCB(gdioutput &gdi, GuiEventType type, BaseInfo* data) {
       if (r && gdi.ask(L"Bekräfta att deltagaren har lämnat återbud.")) {
         if (r->getStartTime()>0) {
           pRunner newRunner = oe->addRunnerVacant(r->getClassId(true));
-          newRunner->cloneStartTime(r);
+          newRunner->cloneStartTime(*r);
           newRunner->setStartNo(r->getStartNo(), oBase::ChangeType::Update);
           if (r->getCourseId())
             newRunner->setCourseId(r->getCourseId());
@@ -1676,13 +1679,13 @@ int TabRunner::runnerCB(gdioutput &gdi, GuiEventType type, BaseInfo* data) {
       temp.setStartNo(r->getStartNo(), oBase::ChangeType::Update);
       temp.setClassId(r->getClassId(true), true);
       temp.apply(oBase::ChangeType::Update, nullptr);
-      temp.cloneStartTime(r);
+      temp.cloneStartTime(*r);
 
       r->setClassId(vacancy->getClassId(true), true);
       // Remove or create multi runners
       r->createMultiRunner(true, true);
       r->apply(oBase::ChangeType::Quiet, nullptr);
-      r->cloneStartTime(vacancy);
+      r->cloneStartTime(*vacancy);
       r->setBib(vacancy->getBib(), 0, false);
       r->setStartNo(vacancy->getStartNo(), oBase::ChangeType::Update);
 
@@ -1695,7 +1698,7 @@ int TabRunner::runnerCB(gdioutput &gdi, GuiEventType type, BaseInfo* data) {
       // Remove or create multi runners
       vacancy->createMultiRunner(true, true);
       vacancy->apply(oBase::ChangeType::Update, nullptr);
-      vacancy->cloneStartTime(&temp);
+      vacancy->cloneStartTime(temp);
       vacancy->setBib(temp.getBib(), 0, false);
       vacancy->setStartNo(temp.getStartNo(), oBase::ChangeType::Update);
 
@@ -4190,11 +4193,11 @@ void TabRunner::EconomyHandler::handle(gdioutput &gdi, BaseInfo &info, GuiEventT
     if (bi.id == "Close") {
       save(gdi);
       gdi.closeWindow();
-      gdiMain->addInfoBox("saved", lang.tl(L"Ekonomi för X sparad#" + getRunner().getUIName()), L"", BoxStyle::Header, 2000);
+      gdiMain->addInfoBox("saved", L"Ekonomi för X sparad#" + getRunner().getUIName(), L"", BoxStyle::Header, 2000);
     }
     else if (bi.id == "Save") {
       save(gdi);
-      gdi.addInfoBox("saved", lang.tl(L"Ekonomi för X sparad#"+getRunner().getUIName()), L"", BoxStyle::Header, 2000);
+      gdi.addInfoBox("saved", L"Ekonomi för X sparad#"+getRunner().getUIName(), L"", BoxStyle::Header, 2000);
     }
     else if (bi.id == "Cancel") {
       TabRunner &dst = dynamic_cast<TabRunner&>(*gdi.getTabs().get(TabType::TRunnerTab));
@@ -4265,6 +4268,17 @@ void TabRunner::EconomyHandler::save(gdioutput &gdi) {
     if (m != 1000)
       r.getDI().setInt("PayMode", m);
   }
+
+  for (auto &[id, name] : oe->getExtraFeeNames()) {
+    if (gdi.hasWidget("Fee" + itos(id))) {
+      const wstring &tfee = gdi.getText("Fee" + itos(id));
+      const wstring &tpaid = gdi.getText("Paid" + itos(id));
+      int nfee = oe->interpretCurrency(tfee);
+      int npaid = oe->interpretCurrency(tpaid);
+      r.setExtraFee(id, nfee, npaid);
+    }
+  }
+
   if (sBefore != r.getStatus() && gdiMain)
     mainTab->selectRunner(*gdiMain, &r);
 }
@@ -4291,16 +4305,30 @@ void TabRunner::loadEconomy(gdioutput &gdi, oRunner &r, gdioutput *gdiMain, TabR
   gdi.dropLine(0.5);
 
   gdi.fillRight();
+  const int baseX = gdi.getCX();
   gdi.addInput("Fee", oe->formatCurrency(r.getDCI().getInt("Fee")), 6, 0, L"Avgift:").setHandler(h);
   int cf = r.getRentalCardFee(false);
   if (cf == -1) // Borrowed, zero fee
     cf = 0;
+  
+  int fx = gdi.getCX();
+
+  for (auto &[id, name] : oe->getExtraFeeNames()) {
+    TextInfo ti;
+    ti.text = name.first + L":";
+    gdi.calcStringSize(ti);
+    fx = max(fx, baseX + ti.getWidth() + gdi.scaleLength(10));
+  }
+  gdi.setCX(fx);
   gdi.addInput("Card", oe->formatCurrency(cf), 6, 0, L"Brickhyra:").setHandler(h);
+
   int paid = r.getDCI().getInt("Paid");
+  int px = gdi.getCX();
   gdi.addInput("PaidAmount", oe->formatCurrency(paid), 6, 0, L"Betalat:").setHandler(h);
+
   gdi.fillDown();
   gdi.dropLine();
-  vector< pair<wstring, size_t> > pm;
+  vector<pair<wstring, size_t>> pm;
   oe->getPayModes(pm);
   int mypm = r.getDCI().getInt("PayMode");
   if (paid == 0)
@@ -4312,8 +4340,42 @@ void TabRunner::loadEconomy(gdioutput &gdi, oRunner &r, gdioutput *gdiMain, TabR
   gdi.autoGrow("PayMode");
   gdi.selectItemByData("PayMode", mypm);
   
-  gdi.dropLine();
+  gdi.dropLine(0.5);
   gdi.popX();
+  auto eFees = r.getExtraFees();
+  bool shownHeader = false;
+  for (auto &[id, name] : oe->getExtraFeeNames()) {
+    if (!shownHeader) {
+      gdi.addString("", 1, "Extra avgifter");
+      gdi.fillRight();
+      gdi.setCX(fx);
+      gdi.addString("", 0, "Avgift:");
+      gdi.setCX(px);
+      gdi.addString("", 0, "Betalat:");
+      gdi.dropLine();
+      gdi.popX();
+      shownHeader = true;
+    }
+
+    gdi.fillRight();
+    gdi.addStringUT(0, name.first + L":");
+    gdi.setCX(max(fx, gdi.getCX()));
+    int mfee = 0, mpaid = 0;
+    
+    for (auto &[fid, amount, pd] : eFees) {
+      if (fid == id) {
+        mfee = amount;
+        mpaid = pd;
+      }
+    }
+    gdi.addInput("Fee" + itos(id), oe->formatCurrency(mfee), 6);
+    gdi.addInput("Paid" + itos(id), oe->formatCurrency(mpaid), 6);
+    gdi.dropLine(1.8);
+    gdi.popX();
+  }
+  gdi.fillDown();
+  if (shownHeader)
+    gdi.dropLine(0.5);
 
   gdi.addString("", 1, "Manuellt gjorda justeringar");
   gdi.fillRight();
@@ -4322,6 +4384,9 @@ void TabRunner::loadEconomy(gdioutput &gdi, oRunner &r, gdioutput *gdiMain, TabR
   gdi.disableInput("ModFee");
 
   gdi.addCheckbox("ModCls", "Klass", 0, r.hasFlag(oAbstractRunner::FlagUpdateClass));
+  gdi.disableInput("ModCls");
+
+  gdi.addCheckbox("ModCls", "Bricka", 0, r.hasFlag(oAbstractRunner::FlagManualCardNo));
   gdi.disableInput("ModCls");
 
   gdi.fillDown();

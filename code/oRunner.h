@@ -29,6 +29,7 @@
 #include "oClass.h"
 #include "oCard.h"
 #include "oDataContainer.h"
+#include "feetypes.h"
 
 enum RunnerStatus {
   StatusOK = 1, StatusDNS = 20, StatusCANCEL = 21, StatusOutOfCompetition = 15, StatusMP = 3,
@@ -151,7 +152,31 @@ protected:
   mutable int tComputedPoints = -1;
 
   vector<vector<wstring>> dynamicData;
+
+  void setExtraFees(const vector<tuple<int, int, int>> &fees);
+
+  void addInputResult(int &row, Table &table, int numResults) const;
+  void storeInputResult(int id, const wstring &input, int inputId, wstring &output);
+  
+  void addExtraFee(int &row, Table &table, const map<int, pair<wstring, FeeType>> &feeNames) const;
+  void storeFee(int id, const wstring &input, wstring &output, const map<int, pair<wstring, FeeType>> &feeNames);
+
 public:
+
+  /** Get extra fees (feeId, amount, paid) */
+  vector<tuple<int, int, int>> getExtraFees() const;
+  void setExtraFee(int feeId, int amount, int paid);
+  void clearExtraFees();
+
+  enum class Eco {
+    Fee,
+    FeeExceptCard,
+    Paid,
+    ToPay,
+  };
+
+  virtual int getEconomy(Eco type) const;
+
   /** Return true if this and target are the same, or target is in this team, or this is in the target team.*/
   virtual bool matchAbstractRunner(const oAbstractRunner *target) const = 0;
 
@@ -809,6 +834,8 @@ protected:
 
 public:
 
+  int getEconomy(Eco type) const override;
+
   /** Check if readout time can be used instead of a missing finish punch*/
   bool canUseFinishTimeFromReadout() const;
 
@@ -1043,10 +1070,10 @@ public:
   void printStartInfo(gdioutput &gdi, bool includeEconomy) const;
 
   /** Take the start time from runner r*/
-  void cloneStartTime(const pRunner r);
+  void cloneStartTime(const oRunner &r);
 
   /** Clone data from other runner */
-  void cloneData(const pRunner r);
+  void cloneData(const oRunner &r);
 
   // Leg to run for this runner. Maps into oClass.MultiCourse.
   // Need to check index in bounds.

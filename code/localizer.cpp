@@ -388,11 +388,10 @@ void LocalizerImpl::saveUnknown(const wstring &file)
 
 const oWordList &LocalizerImpl::getGivenNames() const {
   if (givenNames == 0) {
-    wchar_t bf[260];
-    getUserFile(bf, L"wgiven.mwd");
+    auto give = getUserFile(L"wgiven.mwd", Location::Both);
     givenNames = new oWordList();
     try {
-      givenNames->load(bf);
+      givenNames->load(give);
     } catch(std::exception &) {}
   }
   return *givenNames;

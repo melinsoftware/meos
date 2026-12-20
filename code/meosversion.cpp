@@ -25,21 +25,21 @@
 
 //ABCD
 int getMeosBuild() {
-  string revision("$Rev: 1694 $");
+  string revision("$Rev: 1710 $");
   return 174 + atoi(revision.substr(5, string::npos).c_str());
 }
 
 wstring getMeosDate() {
-  wstring date(L"$Date: 2026-10-20 17:19:03 +0200 (tis, 20 okt 2026) $");
+  wstring date(L"$Date: 2026-12-03 21:24:35 +0100 (tor, 03 dec 2026) $");
   return date.substr(7,10);
 }
 
 wstring getBuildType() {
-  return L"SPECIAL"; // No parantheses (...)
+  return L"Snapshot"; // No parantheses (...)
 }
 
 wstring getMajorVersion() {
-  return L"5.0";
+  return L"5.1";
 }
 
 wstring getMeosFullVersion() {
@@ -164,6 +164,7 @@ void getSupporters(vector<wstring>& supp, vector<wstring>& developSupp){
   supp.emplace_back(L"HEYRIES / ACA Aix en Provence");
   supp.emplace_back(L"Autidó");
   supp.emplace_back(L"Vallentuna-Össeby OL");
+  supp.emplace_back(L"Orient'Alp Grenoble");
 
   reverse(supp.begin(), supp.end());
 }

@@ -1656,9 +1656,7 @@ void TabSpeaker::importSettings(gdioutput &gdi, multimap<string, wstring> &setti
 }
 
 wstring TabSpeaker::getSpeakerSettingsFile() {
-  wchar_t path[260];
-  getUserFile(path, L"speaker.xml");
-  return path;
+  return getUserFile(L"speaker.xml", Location::New);
 }
 
 void TabSpeaker::loadSettings(vector< multimap<string, wstring> > &settings) {
